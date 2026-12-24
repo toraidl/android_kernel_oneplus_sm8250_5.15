@@ -32,6 +32,23 @@ on property:vendor.post_boot.parsed.sm8250.mode=tuned
     write /dev/cpuset/system-background/cpus 0-3
     write /dev/cpuset/audio-app/cpus 0-7
     write /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive 1
+    write /dev/cpuctl/foreground/cpu.uclamp.latency_sensitive 1
+    # Prioritize interactive/display/system_server cgroups over background bursts (aligned with PHB110 5.15)
+    write /dev/cpuctl/top-app/cpu.shares 5120
+    write /dev/cpuctl/foreground/cpu.shares 4096
+    write /dev/cpuctl/display/cpu.shares 5120
+    write /dev/cpuctl/sstop/cpu.shares 5120
+    write /dev/cpuctl/ssfg/cpu.shares 4096
+    write /dev/cpuctl/systemui/cpu.shares 4096
+    write /dev/cpuctl/background/cpu.shares 512
+    write /dev/cpuctl/system-background/cpu.shares 512
+    # Prevent zram_opt swappiness=200 from thrashing ZRAM when file cache is abundant
+    write /proc/oplus_mem/swappiness_para "vm_swappiness=60"
+    write /proc/oplus_mem/swappiness_para "direct_swappiness=20"
+    write /proc/oplus_mem/swappiness_para "swapd_swappiness=100"
+    # Keep Adreno TZ responsive during 120Hz multi-window blur and app-interrupt bursts
+    write /sys/class/kgsl/kgsl-3d0/devfreq/mod_percent 200
+    write /sys/class/devfreq/kgsl-busmon/sampling_interval 10000
     write /dev/cpuctl/top-app/cpu.uclamp.max max
     write /dev/cpuctl/foreground/cpu.uclamp.max max
     write /dev/cpuctl/background/cpu.uclamp.max 50

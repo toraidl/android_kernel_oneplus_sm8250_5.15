@@ -321,7 +321,12 @@ def _verify_bootconfig_footer(footer: bytes) -> tuple[str, int]:
     return payload.rstrip(b"\x00").decode("ascii"), bc_size + 20
 
 
-def _inspect_boot_image(path: Path, expected_variant: str) -> tuple[dict[str, Any], dict[str, dict[str, Any]], list[str]]:
+def _inspect_boot_image(
+    path: Path,
+    expected_variant: str,
+    *,
+    allow_zero_boot_ko: bool = False,
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]], list[str]]:
     if path.is_symlink() or not path.is_file():
         raise BundleError(f"boot_{expected_variant} missing or symlink: {path}")
     blob = path.read_bytes()
@@ -356,12 +361,17 @@ def _inspect_boot_image(path: Path, expected_variant: str) -> tuple[dict[str, An
 
     prefix = f"{MODULE_SUBDIR}/"
     boot_elfs: dict[str, dict[str, Any]] = {}
+    ksu_elf: dict[str, Any] | None = None
     for ename, _ef, edata in entries:
         nm = ename.decode("utf-8", errors="replace")
-        if nm.startswith(prefix) and nm.endswith(".ko"):
+        if nm == "kernelsu.ko":
+            ksu_elf = parse_elf64_ko(edata)
+        elif nm.startswith(prefix) and nm.endswith(".ko"):
             boot_elfs[nm[len(prefix):]] = parse_elf64_ko(edata)
-    if not boot_elfs:
+    if not boot_elfs and not allow_zero_boot_ko:
         raise BundleError(f"boot_{expected_variant} ramdisk contains no .ko under {prefix}")
+    if ksu_elf is not None and not boot_elfs:
+        boot_elfs["kernelsu.ko"] = ksu_elf
 
     warnings: list[str] = []
     if expected_variant == "noksu" and "androidboot.vbmeta.device_state=unlocked" not in b.cmdline:
@@ -370,13 +380,14 @@ def _inspect_boot_image(path: Path, expected_variant: str) -> tuple[dict[str, An
             "(needed on unlocked devices if Goodix HAL requires unlocked calibration without KSU)"
         )
 
+    has_ramdisk_ko = any(k != "kernelsu.ko" for k in boot_elfs)
     info = {
         "path": f"boot_{expected_variant}.img",
         "sha256": sha256_file(path),
         "size": len(blob),
         "header_version": 2,
         "bootconfig_required": True,
-        "ramdisk_modules_dir": MODULE_SUBDIR,
+        "ramdisk_modules_dir": MODULE_SUBDIR if has_ramdisk_ko else "",
         "ksu_mode": ksu_mode,
     }
     return info, boot_elfs, warnings
@@ -512,12 +523,23 @@ def verify_bundle(
             raise BundleError(f"invalid boot variant: {variant!r}")
         brel = _safe_rel(binfo.get("path", ""), f"boots.{variant}.path")
         bpath = bundle_dir / brel
-        checked, boot_elfs, bwarns = _inspect_boot_image(bpath, variant)
+        allow_zero = binfo.get("ramdisk_modules_dir") == ""
+        checked, boot_elfs, bwarns = _inspect_boot_image(
+            bpath, variant, allow_zero_boot_ko=allow_zero
+        )
         warnings.extend(bwarns)
         if checked["sha256"] != binfo.get("sha256") or checked["size"] != binfo.get("size"):
             raise BundleError(f"boot_{variant} size or SHA-256 mismatch vs manifest")
+        if checked["ramdisk_modules_dir"] != binfo.get("ramdisk_modules_dir"):
+            raise BundleError(
+                f"boot_{variant} ramdisk_modules_dir mismatch: "
+                f"actual={checked['ramdisk_modules_dir']!r}, manifest={binfo.get('ramdisk_modules_dir')!r}"
+            )
         if require_stripped:
-            unstripped = [k for k, info in sorted(boot_elfs.items()) if info["debug_sections"]]
+            unstripped = [
+                k for k, info in sorted(boot_elfs.items())
+                if k != "kernelsu.ko" and info["debug_sections"]
+            ]
             if unstripped:
                 raise BundleError(f"boot_{variant} has unstripped modules: {unstripped[:5]}")
         closure = evaluate_abi_closure(vmlinux_crcs, boot_elfs, vendor_elfs, allowed_mm)
@@ -527,8 +549,9 @@ def verify_bundle(
                 f"missing={closure['missing'][:5]}, "
                 f"unexpected_crc={closure['unexpected_crc_mismatches'][:5]}"
             )
+        ramdisk_ko_count = sum(1 for k in boot_elfs if k != "kernelsu.ko")
         abi_reports[variant] = {
-            "boot_ko_count": closure["boot_ko_count"],
+            "boot_ko_count": ramdisk_ko_count,
             "vendor_ko_count": closure["vendor_ko_count"],
             "missing": 0,
             "crc_mismatches": len(closure["crc_mismatches"]),
@@ -724,7 +747,9 @@ def build_bundle(args: argparse.Namespace) -> int:
             warnings.append("no --boot-noksu provided; bundle only includes KSU/custom boot variant(s)")
 
         for variant, bsrc in boot_inputs:
-            binfo, _boot_elfs, bwarns = _inspect_boot_image(bsrc, variant)
+            binfo, _boot_elfs, bwarns = _inspect_boot_image(
+                bsrc, variant, allow_zero_boot_ko=args.allow_zero_boot_ko
+            )
             warnings.extend(bwarns)
             shutil.copy2(bsrc, stage_dir / binfo["path"])
             boots_doc[variant] = binfo
@@ -827,6 +852,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--init-rc-import", action="append", default=[], help="Optional init.qcom.rc import entry")
     p.add_argument("--allow-netmgr-sha", action="append", default=[], help="Extra allowed netmgr_config.xml SHA-256")
     p.add_argument("--allow-crc-mismatch", action="append", default=[], help="Explicitly allowed CRC mismatch entry")
+    p.add_argument("--allow-zero-boot-ko", action="store_true", help="Allow 0 first-stage .ko under lib/modules/5.15/ (built-in Image)")
     p.add_argument("--require-clean", action="store_true", help="Fail if kernel git worktree is dirty")
     p.add_argument("--out-dir", help="Parent output directory for <bundle_id>/")
     p.add_argument("--archive", action="store_true", help="Also write <bundle_id>.tar.zst and .sha256")

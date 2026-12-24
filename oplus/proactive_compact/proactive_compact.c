@@ -19,7 +19,7 @@
 
 /* Page order with-respect-to which proactive compaction calculates external fragmentation. */
 static unsigned int g_compaction_hpage_order = 4;
-static unsigned int g_compaction_proactiveness = 20;
+static unsigned int g_compaction_proactiveness = 0;
 static struct proc_dir_entry *fragmentation_index_entry;
 
 struct contig_page_info {

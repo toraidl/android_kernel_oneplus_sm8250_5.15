@@ -364,6 +364,100 @@ echo "errors=$ERR waits=$waits"
             self.assertEqual(res.returncode, 2)
             self.assertIn("ERR unknown profile", res.stdout)
 
+    def test_515_bus_dcvs_dynamic_ddr_type_and_tuning(self) -> None:
+        source = POST_BOOT_515.read_text(encoding="utf-8")
+        # Extract helper functions from report_error() through end of apply_bus_dcvs().
+        start_idx = source.index("report_error()")
+        end_idx = source.index("apply_walt_gov()")
+        helpers = source[start_idx:end_idx]
+
+        cases = [
+            # (name, dt_bytes, ddr_hw_max, want_zones)
+            ("dt_lpddr4x", b"\x00\x00\x00\x07", 2092048, "1720 2086 2929 3879 5161 5931 6881 7980"),
+            ("dt_lpddr5", b"\x00\x00\x00\x08", 2735968, "1720 2086 2929 3879 5931 6881 7980 10437"),
+            ("fallback_lpddr4x", None, 2092048, "1720 2086 2929 3879 5161 5931 6881 7980"),
+            ("fallback_lpddr5", None, 2735968, "1720 2086 2929 3879 5931 6881 7980 10437"),
+        ]
+        bw_attrs = (
+            "mbps_zones", "sample_ms", "window_ms", "io_percent",
+            "hist_memory", "hyst_length", "down_thres", "guard_band_mbps",
+            "up_scale", "idle_mbps", "max_freq",
+        )
+        for name, dt_bytes, ddr_hw_max, want_zones in cases:
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                bus = root / "bus_dcvs"
+                for dom, hmin, hmax in (
+                    ("DDR", 200000, ddr_hw_max),
+                    ("LLCC", 150000, 1000000),
+                    ("L3", 300000, 1612800),
+                    ("DDRQOS", 0, 1),
+                ):
+                    ddir = bus / dom
+                    ddir.mkdir(parents=True)
+                    (ddir / "hw_min_freq").write_text(f"{hmin}\n", encoding="utf-8")
+                    (ddir / "hw_max_freq").write_text(f"{hmax}\n", encoding="utf-8")
+                    (ddir / "boost_freq").write_text(f"{hmax}\n", encoding="utf-8")
+
+                llcc_bw = bus / "LLCC" / "90b6400.qcom,cpu-cpu-llcc-bwmon"
+                ddr_bw = bus / "DDR" / "9091000.qcom,cpu-llcc-ddr-bwmon"
+                for bdir in (llcc_bw, ddr_bw):
+                    bdir.mkdir(parents=True)
+                    for attr in bw_attrs:
+                        (bdir / attr).write_text("0\n", encoding="utf-8")
+
+                (bus / "memlat_settings").mkdir(parents=True)
+                (bus / "memlat_settings" / "sample_ms").write_text("10\n", encoding="utf-8")
+                for rel in (
+                    "L3/soc:qcom,memlat:l3:gold",
+                    "L3/soc:qcom,memlat:l3:prime",
+                    "DDRQOS/soc:qcom,memlat:ddrqos:gold",
+                ):
+                    mdir = bus / rel
+                    mdir.mkdir(parents=True)
+                    (mdir / "ipm_ceil").write_text("400\n", encoding="utf-8")
+
+                dt_file = root / "ddr_device_type"
+                if dt_bytes is not None:
+                    dt_file.write_bytes(dt_bytes)
+
+                env = os.environ.copy()
+                env["SM8250_BUS_DCVS_ROOT"] = str(bus)
+                env["SM8250_DDR_TYPE_PATH"] = str(dt_file)
+                script = (
+                    "RT_CLAMP=1024\nOK=0\nERR=0\nSKIP=0\nFAILED=''\n"
+                    + helpers
+                    + "\napply_bus_dcvs\nexit \"$ERR\"\n"
+                )
+                res = subprocess.run(
+                    ["sh", "-c", script],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertEqual((ddr_bw / "mbps_zones").read_text().strip(), want_zones)
+                self.assertEqual((ddr_bw / "io_percent").read_text().strip(), "80")
+                self.assertEqual((ddr_bw / "sample_ms").read_text().strip(), "4")
+                self.assertEqual((ddr_bw / "window_ms").read_text().strip(), "40")
+                self.assertEqual((ddr_bw / "max_freq").read_text().strip(), "1804000")
+                self.assertEqual(
+                    (llcc_bw / "mbps_zones").read_text().strip(),
+                    "4577 7110 9155 12298 14236 15258",
+                )
+                self.assertEqual((llcc_bw / "io_percent").read_text().strip(), "50")
+                self.assertEqual((llcc_bw / "max_freq").read_text().strip(), "932984")
+                self.assertEqual((bus / "memlat_settings/sample_ms").read_text().strip(), "8")
+                self.assertEqual((bus / "L3/soc:qcom,memlat:l3:gold/ipm_ceil").read_text().strip(), "4000")
+                self.assertEqual((bus / "L3/soc:qcom,memlat:l3:prime/ipm_ceil").read_text().strip(), "20000")
+                self.assertEqual((bus / "DDRQOS/soc:qcom,memlat:ddrqos:gold/ipm_ceil").read_text().strip(), "50")
+                self.assertEqual((bus / "DDR/boost_freq").read_text().strip(), "200000")
+                self.assertEqual((bus / "LLCC/boost_freq").read_text().strip(), "150000")
+                self.assertEqual((bus / "L3/boost_freq").read_text().strip(), "300000")
+                self.assertEqual((bus / "DDRQOS/boost_freq").read_text().strip(), "0")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -277,12 +277,107 @@ apply_walt_sched() {
   write_optional_check /proc/sys/walt/input_boost/sched_boost_on_input 0
 }
 
+detect_ddr_type() {
+  # Runtime DDR detection shared across LPDDR4X (07) and LPDDR5 (08) SM8250 boards
+  # (OnePlus 8T and Find X3 both ship both DDR types; never hardcode by model).
+  dt_path="${SM8250_DDR_TYPE_PATH:-/proc/device-tree/memory/ddr_device_type}"
+  ddr_dir="$1"
+  if [ -r "$dt_path" ]; then
+    hex=$(od -An -tx1 "$dt_path" 2>/dev/null)
+    last=""
+    for b in $hex; do
+      last="$b"
+    done
+    case "$last" in
+      07|7) echo "lpddr4x"; return 0 ;;
+      08|8) echo "lpddr5"; return 0 ;;
+    esac
+  fi
+  # Fallback to kernel DT-selected DDR ceiling (LPDDR4X=2092048, LPDDR5=2735968).
+  ddr_max=$(cat "$ddr_dir/hw_max_freq" 2>/dev/null)
+  if [ -n "$ddr_max" ] && [ "$ddr_max" -ge 2700000 ] 2>/dev/null; then
+    echo "lpddr5"
+  else
+    echo "lpddr4x"
+  fi
+}
+
+clamp_bus_freq() {
+  want="$1"
+  hdir="$2"
+  hmin=$(cat "$hdir/hw_min_freq" 2>/dev/null)
+  hmax=$(cat "$hdir/hw_max_freq" 2>/dev/null)
+  if [ -n "$hmax" ] && [ "$want" -gt "$hmax" ] 2>/dev/null; then
+    want="$hmax"
+  fi
+  if [ -n "$hmin" ] && [ "$want" -lt "$hmin" ] 2>/dev/null; then
+    want="$hmin"
+  fi
+  echo "$want"
+}
+
+tune_bwmon_node() {
+  bdir="$1"
+  zones="$2"
+  io_pct="$3"
+  max_want="$4"
+  hdir="$5"
+  max_clamped=$(clamp_bus_freq "$max_want" "$hdir")
+  write_optional_check "$bdir/mbps_zones" "$zones"
+  # Write sample_ms before window_ms so sample_ms <= window_ms always holds.
+  write_optional_check "$bdir/sample_ms" 4
+  write_optional_check "$bdir/window_ms" 40
+  write_optional_check "$bdir/io_percent" "$io_pct"
+  write_optional_check "$bdir/hist_memory" 20
+  write_optional_check "$bdir/hyst_length" 10
+  write_optional_check "$bdir/down_thres" 30
+  write_optional_check "$bdir/guard_band_mbps" 0
+  write_optional_check "$bdir/up_scale" 250
+  write_optional_check "$bdir/idle_mbps" 1600
+  write_optional_check "$bdir/max_freq" "$max_clamped"
+}
+
 apply_bus_dcvs() {
   # On SM8250 5.15, qcom_dcvs.ko initializes boost_freq = hw_max_freq for boot
-  # perf (dcvs.c:816). Dropping boost_freq without an active bwmon/memlat
-  # voter would pin DDR/LLCC/L3 at hw_min_freq and starve the system.
+  # perf (dcvs.c:816). Tune bwmon/memlat voters with Kona parameters first, then
+  # drop boost_freq to hw_min_freq only when an active voter is present.
+  bus_root="${SM8250_BUS_DCVS_ROOT:-/sys/devices/system/cpu/bus_dcvs}"
+
+  for sub in "$bus_root/LLCC"/*bwmon*; do
+    [ -d "$sub" ] || continue
+    tune_bwmon_node "$sub" "4577 7110 9155 12298 14236 15258" 50 932984 "$bus_root/LLCC"
+  done
+
+  ddr_type=$(detect_ddr_type "$bus_root/DDR")
+  if [ "$ddr_type" = "lpddr5" ]; then
+    ddr_zones="1720 2086 2929 3879 5931 6881 7980 10437"
+  else
+    ddr_zones="1720 2086 2929 3879 5161 5931 6881 7980"
+  fi
+  for sub in "$bus_root/DDR"/*bwmon*; do
+    [ -d "$sub" ] || continue
+    echo "INFO DDR bwmon ddr_type=$ddr_type zones='$ddr_zones'"
+    tune_bwmon_node "$sub" "$ddr_zones" 80 1804000 "$bus_root/DDR"
+  done
+
+  if [ -d "$bus_root/memlat_settings" ]; then
+    write_optional_check "$bus_root/memlat_settings/sample_ms" 8
+  fi
+  for sub in "$bus_root/L3"/*memlat*l3:gold; do
+    [ -d "$sub" ] || continue
+    write_optional_check "$sub/ipm_ceil" 4000
+  done
+  for sub in "$bus_root/L3"/*memlat*l3:prime; do
+    [ -d "$sub" ] || continue
+    write_optional_check "$sub/ipm_ceil" 20000
+  done
+  for sub in "$bus_root/DDRQOS"/*memlat*ddrqos:gold; do
+    [ -d "$sub" ] || continue
+    write_optional_check "$sub/ipm_ceil" 50
+  done
+
   for d in DDR LLCC L3 DDRQOS; do
-    dir="/sys/devices/system/cpu/bus_dcvs/$d"
+    dir="$bus_root/$d"
     if [ ! -d "$dir" ]; then
       echo "SKIP $dir (absent)"
       SKIP=$((SKIP + 1))

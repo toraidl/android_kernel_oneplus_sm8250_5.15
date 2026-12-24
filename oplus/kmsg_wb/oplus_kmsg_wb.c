@@ -341,11 +341,14 @@ static dev_t resolve_target_part(const char **matched_label)
 #define FRAME_BATCH_LINES	256
 #define FRAME_MAGIC		"OPK515R1"
 
+static int kmsg_wb_bdev_holder;
+
 static struct block_device *get_reserve_partition_bdev(fmode_t *out_mode,
 						       bool *framed)
 {
 	struct block_device *bdev = NULL;
 	const char *label = NULL;
+	void *holder = THIS_MODULE ? (void *)THIS_MODULE : &kmsg_wb_bdev_holder;
 	int retry = RETRY_GET_DEVICE;
 	int attempt = 0;
 	dev_t dev;
@@ -356,7 +359,7 @@ static struct block_device *get_reserve_partition_bdev(fmode_t *out_mode,
 			fmode_t mode = FMODE_READ | FMODE_WRITE | FMODE_EXCL;
 			loff_t bdev_size;
 
-			bdev = blkdev_get_by_dev(dev, mode, THIS_MODULE);
+			bdev = blkdev_get_by_dev(dev, mode, holder);
 			if (IS_ERR(bdev) && PTR_ERR(bdev) == -EBUSY) {
 				mode = FMODE_READ | FMODE_WRITE;
 				bdev = blkdev_get_by_dev(dev, mode, NULL);

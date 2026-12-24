@@ -1127,14 +1127,53 @@ def inject_kona_dcvs_memlat(
     ddr_tbl_ph = alloc.alloc("dcvs_ddr_freq_tbl")
     llcc_tbl_ph = alloc.alloc("dcvs_llcc_freq_tbl")
     ddrqos_tbl_ph = alloc.alloc("dcvs_ddrqos_freq_tbl")
+    gold_ddr_tbl_ph = alloc.alloc("memlat_gold_ddr_tbl")
+    gold_compute_ddr_tbl_ph = alloc.alloc("memlat_gold_compute_ddr_tbl")
+
+    def make_ddr_split_node(
+        name: str, ph: int, prop: str, ddr4_tbl: str, ddr5_tbl: str
+    ) -> DTNode:
+        parent = DTNode(name)
+        parent.props["phandle"] = f"<0x{ph:x}>"
+        for cname, dtype, tbl in (
+            ("ddr4-tbl", 7, ddr4_tbl),
+            ("ddr5-tbl", 8, ddr5_tbl),
+        ):
+            child = DTNode(cname)
+            child.props["qcom,ddr-type"] = fmt_u32_cells([dtype])
+            child.props[prop] = tbl
+            parent.children[cname] = child
+        return parent
+
+    soc.children["ddr-freq-table"] = make_ddr_split_node(
+        "ddr-freq-table",
+        ddr_tbl_ph,
+        "qcom,freq-tbl",
+        "<0x30d40 0x493e0 0x6e1b8 0x858b8 0xa6428 0xbb800 "
+        "0xf84c8 0x14a518 0x17ba38 0x1b86e0 0x1fec10>",
+        "<0x30d40 0x493e0 0x6e1b8 0x858b8 0xa6428 0xbb800 "
+        "0xf84c8 0x17ba38 0x1b86e0 0x1fec10 0x29bf60>",
+    )
+    soc.children["qcom,gold-ddr-tbl"] = make_ddr_split_node(
+        "qcom,gold-ddr-tbl",
+        gold_ddr_tbl_ph,
+        "qcom,cpufreq-memfreq-tbl",
+        "<0x493e0 0x30d40 0xa8c00 0x6e1b8 0xc4e00 0x858b8 0xf8700 0xbb800 "
+        "0x12c000 0xf84c8 0x180600 0x14a518 0x1b8a00 0x17ba38 0x21fc00 0x1b86e0 "
+        "0x245400 0x1fec10>",
+        "<0x493e0 0x30d40 0xa8c00 0x6e1b8 0xc4e00 0x858b8 0xf8700 0xbb800 "
+        "0x12c000 0xf84c8 0x1b8a00 0x17ba38 0x21fc00 0x1b86e0 0x245400 0x1fec10 "
+        "0x25cb00 0x29bf60>",
+    )
+    soc.children["qcom,gold-compute-ddr-tbl"] = make_ddr_split_node(
+        "qcom,gold-compute-ddr-tbl",
+        gold_compute_ddr_tbl_ph,
+        "qcom,cpufreq-memfreq-tbl",
+        "<0x1b8a00 0x30d40 0x245400 0xf84c8 0x2625a0 0x1fec10>",
+        "<0x1b8a00 0x30d40 0x245400 0xf84c8 0x2625a0 0x29bf60>",
+    )
 
     for name, ph, tbl in (
-        (
-            "ddr-freq-table",
-            ddr_tbl_ph,
-            "<0x30d40 0x493e0 0x6e1b8 0x858b8 0xa6428 0xbb800 "
-            "0xf84c8 0x14a518 0x17ba38 0x1b86e0 0x1fec10 0x29bf60>",
-        ),
         (
             "llcc-freq-table",
             llcc_tbl_ph,
@@ -1220,8 +1259,8 @@ def inject_kona_dcvs_memlat(
             ddr_ph,
             (
                 make_mon("silver", silver_cpus, "<0x493e0 0x30d40 0xb2200 0x6e1b8 0x114900 0x858b8 0x16da00 0xbb800 0x197d00 0xf84c8>"),
-                make_mon("gold", gold_all_cpus, "<0x493e0 0x30d40 0xa8c00 0x6e1b8 0xc4e00 0x858b8 0xf8700 0xbb800 0x12c000 0xf84c8 0x1b8a00 0x17ba38 0x21fc00 0x1b86e0 0x245400 0x1fec10 0x25cb00 0x29bf60>"),
-                make_mon("gold-compute", gold_all_cpus, "<0x1b8a00 0x30d40 0x245400 0xf84c8 0x2625a0 0x29bf60>", compute=True),
+                make_mon("gold", gold_all_cpus, f"<0x{gold_ddr_tbl_ph:x}>"),
+                make_mon("gold-compute", gold_all_cpus, f"<0x{gold_compute_ddr_tbl_ph:x}>", compute=True),
             ),
         ),
         (
@@ -1917,6 +1956,13 @@ def gate_migrated_dt(root: DTNode, expect_psci_cpuidle: bool = False) -> None:
         if bw5 is not None:
             if bw5.props.get("compatible") != '"qcom,bwmon5"' or bw5.props.get("qcom,target-dev") != dcvs.children["ddr"].props.get("phandle"):
                 raise SystemExit("GATE FAIL: bwmon@9091000 not migrated to qcom,bwmon5 -> dcvs/ddr")
+        ddr_tbl = root.get("/soc/ddr-freq-table")
+        if ddr_tbl is not None and ddr_tbl.children:
+            for cname, want_type in (("ddr4-tbl", 7), ("ddr5-tbl", 8)):
+                cnode = ddr_tbl.children.get(cname)
+                dtype = parse_u32_cells(cnode.props.get("qcom,ddr-type") or "") if cnode else None
+                if cnode is None or dtype != [want_type]:
+                    raise SystemExit(f"GATE FAIL: /soc/ddr-freq-table/{cname} missing qcom,ddr-type=<{want_type}>")
 
     for pcie_path in (
         "/soc/qcom,pcie@1c00000",

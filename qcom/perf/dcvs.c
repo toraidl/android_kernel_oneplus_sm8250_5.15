@@ -573,7 +573,7 @@ EXPORT_SYMBOL(qcom_dcvs_hw_minmax_get);
 struct device_node *qcom_dcvs_get_ddr_child_node(
 				struct device_node *of_parent)
 {
-	struct device_node *of_child;
+	struct device_node *of_child, *fallback = NULL;
 	int dcvs_ddr_type = -1;
 	int of_ddr_type = of_fdt_get_ddrtype();
 	int ret;
@@ -581,11 +581,21 @@ struct device_node *qcom_dcvs_get_ddr_child_node(
 	for_each_child_of_node(of_parent, of_child) {
 		ret = of_property_read_u32(of_child, "qcom,ddr-type",
 						&dcvs_ddr_type);
-		if (!ret && (dcvs_ddr_type == of_ddr_type))
-			return of_child;
+		if (!ret) {
+			if (dcvs_ddr_type == of_ddr_type) {
+				of_node_put(fallback);
+				return of_child;
+			}
+			if (!fallback)
+				fallback = of_node_get(of_child);
+		}
 	}
 
-	return NULL;
+	if (fallback)
+		pr_warn("ddr_type=%d unmatched under %pOF; using %pOF\n",
+			of_ddr_type, of_parent, fallback);
+
+	return fallback;
 }
 EXPORT_SYMBOL(qcom_dcvs_get_ddr_child_node);
 

@@ -261,6 +261,29 @@ class KonaDcvsMemlatMigrationTests(unittest.TestCase):
             memlat.get("l3/prime").props["qcom,cpulist"],
             "<0x14>",
         )
+        ddr_tbl = root.get("/soc/ddr-freq-table")
+        self.assertIsNotNone(ddr_tbl)
+        self.assertEqual(ddr_tbl.children["ddr4-tbl"].props["qcom,ddr-type"], "<0x07>")
+        self.assertEqual(ddr_tbl.children["ddr5-tbl"].props["qcom,ddr-type"], "<0x08>")
+        self.assertIn("0x14a518", ddr_tbl.children["ddr4-tbl"].props["qcom,freq-tbl"])
+        self.assertNotIn("0x29bf60", ddr_tbl.children["ddr4-tbl"].props["qcom,freq-tbl"])
+        self.assertIn("0x29bf60", ddr_tbl.children["ddr5-tbl"].props["qcom,freq-tbl"])
+        self.assertNotIn("0x14a518", ddr_tbl.children["ddr5-tbl"].props["qcom,freq-tbl"])
+        gold_tbl = root.get("/soc/qcom,gold-ddr-tbl")
+        self.assertIsNotNone(gold_tbl)
+        self.assertEqual(
+            memlat.get("ddr/gold").props["qcom,cpufreq-memfreq-tbl"],
+            gold_tbl.props["phandle"],
+        )
+        self.assertIn("0x1fec10", gold_tbl.children["ddr4-tbl"].props["qcom,cpufreq-memfreq-tbl"])
+        self.assertNotIn("0x29bf60", gold_tbl.children["ddr4-tbl"].props["qcom,cpufreq-memfreq-tbl"])
+        self.assertIn("0x29bf60", gold_tbl.children["ddr5-tbl"].props["qcom,cpufreq-memfreq-tbl"])
+        comp_tbl = root.get("/soc/qcom,gold-compute-ddr-tbl")
+        self.assertIsNotNone(comp_tbl)
+        self.assertEqual(
+            memlat.get("ddr/gold-compute").props["qcom,cpufreq-memfreq-tbl"],
+            comp_tbl.props["phandle"],
+        )
         reparsed = dt_migrate.parse_dts(dt_migrate.serialize_dts(root))
         dt_migrate.gate_migrated_dt(reparsed)
 

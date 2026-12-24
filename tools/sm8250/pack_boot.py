@@ -529,9 +529,10 @@ def verify_module_cpio_entries(
         if sha256_bytes(data) != expected_sha:
             raise ValueError("staged module CPIO hash mismatch: {}".format(relative))
     for path in ("modules.load", "modules.dep"):
-        data = seen[path][1]
-        if data != contents[path]:
-            raise ValueError("staged module control file changed: {}".format(path))
+        if path in expected:
+            data = seen[path][1]
+            if data != contents[path]:
+                raise ValueError("staged module control file changed: {}".format(path))
 
 
 def verify_module_ramdisk(
@@ -575,12 +576,14 @@ def main() -> None:
     kernel_source_group = ap.add_mutually_exclusive_group(required=True)
     kernel_source_group.add_argument("--kernel-image", type=Path)
     kernel_source_group.add_argument("--donor-boot", type=Path)
-    ap.add_argument("--module-root", required=True, type=Path,
+    ap.add_argument("--module-root", type=Path,
                     help="extracted lib/modules/5.15 root validated by --module-manifest")
-    ap.add_argument("--module-manifest", required=True, type=Path,
+    ap.add_argument("--module-manifest", type=Path,
                     help="target-locked boot module manifest")
     ap.add_argument("--native-modules", action="store_true",
                     help="use a staged board module tree bound to --kernel-image and --vmlinux-symvers")
+    ap.add_argument("--zero-boot-modules", action="store_true",
+                    help="pack an empty lib/modules/5.15 ramdisk tree for a built-in (0-boot-KO) kernel Image")
     ap.add_argument("--feature", action="append", default=[], metavar="NAME=VALUE",
                     help="override board feature toggle for --native-modules (e.g. hybridswap=yes)")
     ap.add_argument("--dtb", required=True, type=Path)
@@ -609,6 +612,20 @@ def main() -> None:
     ap.add_argument("--validate-only", action="store_true",
                     help="run identity and packing gates without writing an image")
     args = ap.parse_args()
+    if args.zero_boot_modules:
+        if args.native_modules:
+            ap.error("--zero-boot-modules cannot be combined with --native-modules")
+        if args.module_root is not None or args.module_manifest is not None:
+            ap.error("--zero-boot-modules cannot be combined with --module-root or --module-manifest")
+        if args.kernel_image is None:
+            ap.error("--zero-boot-modules requires --kernel-image")
+        if args.allow_crc_mismatch:
+            ap.error("--zero-boot-modules cannot use legacy CRC exceptions")
+        if args.feature:
+            ap.error("--feature cannot be combined with --zero-boot-modules")
+    else:
+        if args.module_root is None or args.module_manifest is None:
+            ap.error("--module-root and --module-manifest are required unless --zero-boot-modules is set")
     if args.native_modules and (args.kernel_image is None or args.vmlinux_symvers is None):
         ap.error("--native-modules requires --kernel-image and --vmlinux-symvers")
     if args.native_modules and args.allow_crc_mismatch:
@@ -642,8 +659,9 @@ def main() -> None:
         args.dtb,
         args.stock_summary,
         args.migration_report,
-        args.module_manifest,
     ]
+    if args.module_manifest is not None:
+        input_paths.append(args.module_manifest)
     if args.kernel_image is not None:
         input_paths.append(args.kernel_image)
     else:
@@ -655,7 +673,9 @@ def main() -> None:
     if args.vmlinux_symvers is not None:
         require_input_file(args.vmlinux_symvers, "vmlinux.symvers")
         input_paths.append(args.vmlinux_symvers)
-    input_dirs_list = [args.module_root]
+    input_dirs_list = []
+    if args.module_root is not None:
+        input_dirs_list.append(args.module_root)
     if args.vendor_modules_dir is not None:
         input_dirs_list.append(args.vendor_modules_dir)
     validate_output_paths(args.out, args.report, tuple(input_paths), tuple(input_dirs_list))
@@ -663,11 +683,37 @@ def main() -> None:
     if args.kernel_image is not None:
         kernel = args.kernel_image.read_bytes()
         validate_arm64_image(kernel)
-    module_source = resolve_module_source(
-        args.module_root, args.module_manifest, args.board,
-        native_kernel=kernel if args.native_modules else None,
-        feature_overrides=feature_overrides or None,
-    )
+    if args.zero_boot_modules:
+        release = re.search(rb"Linux version (5\.15\.\d+[^\s\x00]*) ", kernel)
+        if not release:
+            raise ValueError("zero-boot-modules kernel Image has no Linux 5.15 release banner")
+        empty_sha = sha256_bytes(b"")
+        module_manifest = {
+            "source": {"id": f"zero-boot-{args.board}", "image_sha256": sha256_bytes(kernel)},
+            "module_root": "lib/modules/5.15",
+            "files": [],
+            "fx3_override": [],
+            "load_order": {"items": [], "sha256": empty_sha, "content": ""},
+            "dependencies": {"entries": [], "sha256": empty_sha, "content": ""},
+        }
+        module_source = {
+            "manifest": module_manifest,
+            "validation": {"ok": True, "status": "ZERO_BOOT_MODULES", "baseline_findings": []},
+            "archive": None,
+            "source_id": f"zero-boot-{args.board}",
+            "source_sha256": sha256_bytes(kernel),
+            "module_set": normalized_manifest_module_set([]),
+            "contents": {},
+            "ko_count": 0,
+            "load_count": 0,
+            "dep_count": 0,
+        }
+    else:
+        module_source = resolve_module_source(
+            args.module_root, args.module_manifest, args.board,
+            native_kernel=kernel if args.native_modules else None,
+            feature_overrides=feature_overrides or None,
+        )
     module_manifest = module_source["manifest"]
     module_archive = module_source["archive"]
     module_files = module_manifest["files"]
@@ -931,7 +977,11 @@ def main() -> None:
         "partition": stock_summary["partition"],
         "stock_identity_sha256": stock_summary["stock_identity_sha256"],
         "stock_boot_sha256": stock_digest,
-        "module_source_mode": "native" if args.native_modules else "pinned-donor",
+        "module_source_mode": (
+            "zero-boot-modules"
+            if args.zero_boot_modules
+            else ("native" if args.native_modules else "pinned-donor")
+        ),
         "feature_overrides": feature_overrides,
         "module_source_id": module_source["source_id"],
         "module_source_image_sha256": module_source["source_sha256"],
@@ -1023,11 +1073,16 @@ def main() -> None:
                 if module_archive else None
             ),
             "native_board_modules_verified": True if args.native_modules else None,
+            "zero_boot_modules_verified": True if args.zero_boot_modules else None,
             "module_manifest_validation_ok": module_source["validation"]["ok"],
             "module_tree_roundtrip_matches": True,
             "modules_load_dep_exact": (
-                module_contents["modules.load"] == module_manifest["load_order"]["content"].encode("utf-8")
-                and module_contents["modules.dep"] == module_manifest["dependencies"]["content"].encode("utf-8")
+                True
+                if args.zero_boot_modules
+                else (
+                    module_contents["modules.load"] == module_manifest["load_order"]["content"].encode("utf-8")
+                    and module_contents["modules.dep"] == module_manifest["dependencies"]["content"].encode("utf-8")
+                )
             ),
             "size_under_96mib": len(packed) <= BOOT_CAP_BYTES,
             "module_paths_unique": len({row["path"] for row in module_files}) == len(module_files),

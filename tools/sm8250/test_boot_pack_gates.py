@@ -153,6 +153,33 @@ class BootPackGatesTests(unittest.TestCase):
         bad_entries = [(b"broken", [1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7, 0], b"")]
         self.assertEqual(len(elf_abi.check_cpio_modes(bad_entries)), 1)
 
+    def test_zero_boot_modules_empty_cpio_and_ramdisk_roundtrip(self) -> None:
+        entries = pack_boot.make_module_cpio_entries([], {}, 500)
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0][0], b"lib/modules/5.15")
+        self.assertTrue(stat.S_ISDIR(entries[0][1][1]))
+        pack_boot.verify_module_cpio_entries(entries, [], {})
+
+        # Verify normalized_manifest_module_set on empty list
+        mset = pack_boot.normalized_manifest_module_set([])
+        self.assertEqual(mset["regular_file_count"], 0)
+        self.assertEqual(mset["sha256"], pack_boot.sha256_bytes(b""))
+
+        # Verify ABI closure with 0 boot KOs and vendor KOs only
+        vmlinux = {"printk": 0xAABBCCDD, "qcom_scm_is_available": 0x12345678}
+        vendor_ko = make_synthetic_ko(
+            versions=[("printk", 0xAABBCCDD), ("qcom_scm_is_available", 0x12345678)],
+            exports=[("vendor_sym", 0x99887766)],
+        )
+        res = elf_abi.evaluate_abi_closure(
+            vmlinux,
+            {},
+            vendor_ko_elfs={"vendor_test.ko": elf_abi.parse_elf64_ko(vendor_ko)},
+        )
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["boot_ko_count"], 0)
+        self.assertEqual(res["vendor_ko_count"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

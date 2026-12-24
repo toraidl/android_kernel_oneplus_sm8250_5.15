@@ -941,6 +941,7 @@ cmd_pack_boot() {
 	local dtc="${DTC:-}"
 	local validate_only=0
 	local native_modules=0
+	local zero_boot_modules=0
 	local enforcing="${OPLUS_FEATURE_SELINUX_ENFORCING:-yes}"
 	local extra_pack_args=()
 	while [[ $# -gt 0 ]]; do
@@ -976,6 +977,7 @@ cmd_pack_boot() {
 			;;
 		--strip-debug|--ksu-lkm) extra_pack_args+=("$1"); shift ;;
 		--native-modules) native_modules=1; extra_pack_args+=("$1"); shift ;;
+		--zero-boot-modules) zero_boot_modules=1; extra_pack_args+=("$1"); shift ;;
 		--validate-only) validate_only=1; shift ;;
 		*) echo "error: unknown pack-boot argument: $1" >&2; return 2 ;;
 		esac
@@ -990,7 +992,16 @@ cmd_pack_boot() {
 		echo "error: exactly one of --kernel-image or --donor-boot is required" >&2
 		return 2
 	fi
-	if [[ -z "$module_root" || -z "$module_manifest" ]]; then
+	if [[ "$zero_boot_modules" -eq 1 ]]; then
+		if [[ "$native_modules" -eq 1 ]]; then
+			echo "error: --zero-boot-modules cannot be combined with --native-modules" >&2
+			return 2
+		fi
+		if [[ -n "$module_root" || -n "$module_manifest" ]]; then
+			echo "error: --zero-boot-modules cannot be combined with --module-root or --module-manifest" >&2
+			return 2
+		fi
+	elif [[ -z "$module_root" || -z "$module_manifest" ]]; then
 		echo "error: --module-root and --module-manifest are required" >&2
 		return 2
 	fi
@@ -1055,11 +1066,12 @@ cmd_pack_boot() {
 		--stock-summary "$stock_dir/stock-summary.json"
 		--dtb-report "$dtb_report"
 		--stock-boot "$stock_boot"
-		--module-root "$module_root"
-		--module-manifest "$module_manifest"
 		--dtb "$dtb"
 		--enforcing "$enforcing"
 	)
+	if [[ "$zero_boot_modules" -eq 0 ]]; then
+		pack_args+=(--module-root "$module_root" --module-manifest "$module_manifest")
+	fi
 	if [[ -n "$kernel_image" ]]; then
 		pack_args+=(--kernel-image "$kernel_image")
 	else

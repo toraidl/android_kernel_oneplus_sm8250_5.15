@@ -233,6 +233,7 @@ static const struct of_device_id bt_power_match_table[] = {
 	{	.compatible = "qcom,qca6174", .data = &bt_vreg_info_qca6174},
 	{	.compatible = "qcom,wcn3990", .data = &bt_vreg_info_wcn399x},
 	{	.compatible = "qcom,qca6390", .data = &bt_vreg_info_qca6390},
+	{	.compatible = "qca,qca6390",  .data = &bt_vreg_info_qca6390},
 	{	.compatible = "qcom,qca6490", .data = &bt_vreg_info_qca6490},
 	{	.compatible = "qcom,kiwi",    .data = &bt_vreg_info_kiwi},
 	{	.compatible = "qcom,wcn6750-bt", .data = &bt_vreg_info_wcn6750},
@@ -930,44 +931,79 @@ static void btpower_rfkill_remove(struct platform_device *pdev)
 }
 
 #define MAX_PROP_SIZE 32
+static int bt_of_get_named_gpio_compat(struct device_node *np,
+				       const char *suffix)
+{
+	char prop_name[64];
+	int gpio;
+
+	snprintf(prop_name, sizeof(prop_name), "qcom,%s", suffix);
+	gpio = of_get_named_gpio(np, prop_name, 0);
+	if (gpio >= 0)
+		return gpio;
+
+	snprintf(prop_name, sizeof(prop_name), "qca,%s", suffix);
+	return of_get_named_gpio(np, prop_name, 0);
+}
+
 static int bt_dt_parse_vreg_info(struct device *dev,
 		struct bt_power_vreg_data *vreg_data)
 {
 	int len, ret = 0;
 	const __be32 *prop;
-	char prop_name[MAX_PROP_SIZE];
+	char prop_name[64];
+	char alt_name[64];
 	struct bt_power_vreg_data *vreg = vreg_data;
 	struct device_node *np = dev->of_node;
 	const char *vreg_name = vreg_data->name;
+	const char *dt_name = vreg_name;
 
 	pr_debug("%s: vreg dev tree parse for %s\n", __func__, vreg_name);
 
 	snprintf(prop_name, sizeof(prop_name), "%s-supply", vreg_name);
+	if (!of_parse_phandle(np, prop_name, 0) &&
+	    !strncmp(vreg_name, "qcom,", 5)) {
+		snprintf(alt_name, sizeof(alt_name), "qca,%s", vreg_name + 5);
+		snprintf(prop_name, sizeof(prop_name), "%s-supply", alt_name);
+		if (of_parse_phandle(np, prop_name, 0))
+			dt_name = alt_name;
+	}
+
 	if (of_parse_phandle(np, prop_name, 0)) {
-		vreg->reg = regulator_get(dev, vreg_name);
+		vreg->reg = regulator_get(dev, dt_name);
 		if (IS_ERR(vreg->reg)) {
 			ret = PTR_ERR(vreg->reg);
 			vreg->reg = NULL;
 			pr_warn("%s: failed to get: %s error:%d\n", __func__,
-				vreg_name, ret);
+				dt_name, ret);
 			return ret;
 		}
 
-		snprintf(prop_name, sizeof(prop_name), "%s-config", vreg->name);
+		snprintf(prop_name, sizeof(prop_name), "%s-config", dt_name);
 		prop = of_get_property(dev->of_node, prop_name, &len);
-		if (!prop || len != (4 * sizeof(__be32))) {
-			pr_debug("%s: Property %s %s, use default\n",
-				__func__, prop_name,
-				prop ? "invalid format" : "doesn't exist");
-		} else {
+		if (prop && len == (4 * sizeof(__be32))) {
 			vreg->min_vol = be32_to_cpup(&prop[0]);
 			vreg->max_vol = be32_to_cpup(&prop[1]);
 			vreg->load_curr = be32_to_cpup(&prop[2]);
 			vreg->is_retention_supp = be32_to_cpup(&prop[3]);
+		} else {
+			snprintf(prop_name, sizeof(prop_name),
+				 "%s-voltage-level", dt_name);
+			prop = of_get_property(dev->of_node, prop_name, &len);
+			if (prop && len == (2 * sizeof(__be32))) {
+				vreg->min_vol = be32_to_cpup(&prop[0]);
+				vreg->max_vol = be32_to_cpup(&prop[1]);
+			}
+
+			snprintf(prop_name, sizeof(prop_name),
+				 "%s-current-level", dt_name);
+			prop = of_get_property(dev->of_node, prop_name, &len);
+			if (prop && len == sizeof(__be32))
+				vreg->load_curr = be32_to_cpup(&prop[0]);
 		}
 
 		pr_debug("%s: Got regulator: %s, min_vol: %u, max_vol: %u, load_curr: %u,is_retention_supp: %u\n",
-			__func__, vreg->name, vreg->min_vol, vreg->max_vol,
+			__func__, dt_name, vreg->min_vol, vreg->max_vol,
 			vreg->load_curr, vreg->is_retention_supp);
 	} else {
 		pr_info("%s: %s is not provided in device tree\n", __func__,
@@ -1135,34 +1171,34 @@ static int bt_power_populate_dt_pinfo(struct platform_device *pdev)
 			return rc;
 
 		bt_power_pdata->bt_gpio_sys_rst =
-			of_get_named_gpio(pdev->dev.of_node,
-						"qcom,bt-reset-gpio", 0);
+			bt_of_get_named_gpio_compat(pdev->dev.of_node,
+						    "bt-reset-gpio");
 		if (bt_power_pdata->bt_gpio_sys_rst < 0)
 			pr_warn("bt-reset-gpio not provided in devicetree\n");
 
 		bt_power_pdata->wl_gpio_sys_rst =
-			of_get_named_gpio(pdev->dev.of_node,
-						"qcom,wl-reset-gpio", 0);
+			bt_of_get_named_gpio_compat(pdev->dev.of_node,
+						    "wl-reset-gpio");
 		if (bt_power_pdata->wl_gpio_sys_rst < 0)
 			pr_err("%s: wl-reset-gpio not provided in device tree\n",
 				__func__);
 
 
 		bt_power_pdata->bt_gpio_sw_ctrl  =
-			of_get_named_gpio(pdev->dev.of_node,
-						"qcom,bt-sw-ctrl-gpio",  0);
+			bt_of_get_named_gpio_compat(pdev->dev.of_node,
+						    "bt-sw-ctrl-gpio");
 		if (bt_power_pdata->bt_gpio_sw_ctrl < 0)
 			pr_warn("bt-sw-ctrl-gpio not provided in devicetree\n");
 
 		bt_power_pdata->bt_gpio_debug  =
-			of_get_named_gpio(pdev->dev.of_node,
-						"qcom,bt-debug-gpio",  0);
+			bt_of_get_named_gpio_compat(pdev->dev.of_node,
+						    "bt-debug-gpio");
 		if (bt_power_pdata->bt_gpio_debug < 0)
 			pr_warn("bt-debug-gpio not provided in devicetree\n");
 
 		bt_power_pdata->xo_gpio_clk =
-			of_get_named_gpio(pdev->dev.of_node,
-						"qcom,xo-clk-gpio", 0);
+			bt_of_get_named_gpio_compat(pdev->dev.of_node,
+						    "xo-clk-gpio");
 		if (bt_power_pdata->xo_gpio_clk < 0)
 			pr_warn("xo-clk-gpio not provided in devicetree\n");
 

@@ -38,6 +38,7 @@ oplus_bsp_task_load.ko
 
 # OPLUS frame boost & game optimization
 oplus_bsp_frame_boost.ko
+oplus_bsp_walt_adapter.ko
 ua_cpu_ioctl.ko
 task_overload.ko
 game_opt.ko

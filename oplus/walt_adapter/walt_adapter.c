@@ -26,7 +26,9 @@
 #include <sa_audio.h>
 #include <frame_group.h>
 
-static u32 init_enable_mask;
+static u32 init_enable_mask = WALT_OPLUS_FEAT_CFS_SELECT |
+			      WALT_OPLUS_FEAT_RT_PREEMPT |
+			      WALT_OPLUS_FEAT_FBG_FREQ;
 static bool ops_registered;
 static bool fbg_freq_hooked;
 static bool halt_mask_ready;
@@ -133,7 +135,7 @@ static const struct kernel_param_ops enable_mask_param_ops = {
 };
 module_param_cb(enable_mask, &enable_mask_param_ops, NULL, 0644);
 MODULE_PARM_DESC(enable_mask,
-	"WALT-Oplus feature bitmask (default 0x0; BIT0=CFS_SELECT BIT1=RT_PREEMPT BIT2=FBG_FREQ BIT3=REPLACE_NEXT)");
+	"WALT-Oplus feature bitmask (default 0x7; BIT0=CFS_SELECT BIT1=RT_PREEMPT BIT2=FBG_FREQ BIT3=REPLACE_NEXT)");
 
 static int param_get_stats(char *buffer, const struct kernel_param *kp)
 {
@@ -200,5 +202,5 @@ static int __init oplus_walt_adapter_init(void)
 /* No module_exit: WALT ops table and FBG freq callback remain live permanently. */
 module_init(oplus_walt_adapter_init);
 
-MODULE_DESCRIPTION("Oplus WALT Runtime Adapter (Phase 5B-2)");
+MODULE_DESCRIPTION("Oplus WALT Runtime Adapter");
 MODULE_LICENSE("GPL v2");

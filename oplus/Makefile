@@ -70,6 +70,8 @@ DEFAULT_OPLUS_SUBDIRS += task_load
 
 DEFAULT_OPLUS_SUBDIRS += frame_boost
 
+DEFAULT_OPLUS_SUBDIRS += walt_adapter
+
 DEFAULT_OPLUS_SUBDIRS += ua_cpu_ioctl
 
 DEFAULT_OPLUS_SUBDIRS += task_overload

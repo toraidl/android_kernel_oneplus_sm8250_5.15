@@ -1,2 +1,2 @@
 # OnePlus 8T (19805 / kebab) incremental vendor modules
-# Planned P2: oplus_tri_state_key.ko (qupv3_se2_i2c dual-Hall alert slider)
+# Alert slider modules (oplus_bsp_tri_key / ist_up / ist_down) are loaded via init.sm8250-5.15.rc.

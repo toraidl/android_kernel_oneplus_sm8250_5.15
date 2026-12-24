@@ -7,6 +7,19 @@
 # Per-device hardware cohorts are gated by property:ro.boot.prjname=<id>
 # (bootloader_prop, readable by vendor_init).
 
+# Runtime base modules demoted from first-stage ramdisk for 0-boot-KO kernels
+# (safe no-op if already built-in or loaded in first-stage ramdisk).
+service sm8250_runtime_base_modules /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/modules/5.15 zsmalloc zram touchpanel_common_driver haptic_feedback aw8697 oplus_hans sensors_ssc sm8250_cdsp_boot msm-vidc
+    disabled
+    oneshot
+    seclabel u:r:vendor_modprobe:s0
+
+# Kona 29-DLKM audio stack (demoted from first-stage ramdisk for 0-boot-KO kernels)
+service sm8250_audio_modules /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/modules/5.15 ak4376_dlkm audio_extend_dlkm hdmi_dlkm pinctrl_wcd_dlkm q6_pdr_dlkm snd_event_dlkm stub_dlkm swr_dlkm wcd_core_dlkm mbhc_dlkm q6_notifier_dlkm wcd938x_slave_dlkm wsa881x_dlkm q6_dlkm adsp_loader_dlkm bolero_cdc_dlkm pinctrl_lpi_dlkm platform_dlkm swr_ctrl_dlkm tfa98xx-v6_dlkm usf_dlkm wcd9xxx_dlkm native_dlkm rx_macro_dlkm tx_macro_dlkm va_macro_dlkm wcd938x_dlkm wsa_macro_dlkm machine_dlkm
+    disabled
+    oneshot
+    seclabel u:r:vendor_modprobe:s0
+
 service sm8250_input_modules /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/modules/5.15 buildvariant oplusboot oplus_project oplus_bsp_fw_update oplus_fp_common goodix_optical_fp oplus_bsp_tp_custom oplus_bsp_tp_comon oplus_bsp_tp_syna_comnon oplus_bsp_tp_tcm_oncell qpnp_power_on msm_geni_serial oplus_sensor rq_stats smp2p_sleepstate sm8250_bt_wakeup_fix sm8250_pdc_wakeup sm8250_sleep_stats nxp-nci oplus_nfc horae_shell_temp oplus_bsp_mm_osvelte oplus_bsp_midas oplus_procs_load oplus_freqqos_monitor oplus_bsp_task_cpustats oplus_bsp_sched_assist oplus_schedinfo oplus_bsp_task_load oplus_bsp_frame_boost ua_cpu_ioctl task_overload game_opt oplus_binder_strategy oplus_locking_strategy oplus_bsp_task_sched oplus_bsp_qos_sched oplus_bsp_kswapd_opt oplus_bsp_dynamic_readahead crypto_zstdn oplus_bsp_zram_opt oplus_bsp_memleak_detect oplus_bsp_sigkill_diagnosis init_watchdog oplus_data_module oplus_network_linkpower_module
     disabled
     oneshot
@@ -51,7 +64,7 @@ service sm8250_modem_mhi /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/module
     oneshot
     seclabel u:r:vendor_modprobe:s0
 
-service sm8250_camera_modules /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/modules/5.15 qcom-i2c-pmic qcom_pm8008-regulator pm8008-pinctrl-gpio camcc-sm8250 leds-qpnp-flash-v2 synx-driver camera videocc-sm8250 msm-cvp
+service sm8250_camera_modules /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/modules/5.15 qcom-i2c-pmic qcom_pm8008-regulator pm8008-pinctrl-gpio camcc-sm8250 leds-qpnp-flash-v2 synx-driver camera msm-cvp
     disabled
     oneshot
     seclabel u:r:vendor_modprobe:s0
@@ -69,6 +82,8 @@ service sm8250_s2idle_wlan_fix /vendor/bin/vendor_modprobe.sh -d /vendor/lib/mod
     seclabel u:r:vendor_modprobe:s0
 
 on post-fs
+    exec_start sm8250_runtime_base_modules
+    exec_start sm8250_audio_modules
     exec_start sm8250_input_modules
     exec_start sm8250_oplus_net_modules
     exec_start sm8250_oplus_opt_modules

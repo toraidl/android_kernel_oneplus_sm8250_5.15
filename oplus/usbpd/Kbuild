@@ -1,4 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-only
-ccflags-y += -I$(src) -I$(src)/include -DCONFIG_USB_PD_POLICY_MODULE=1
-obj-m += usbpd.o qpnp-pdphy.o
+ifeq ($(KBUILD_EXTMOD),)
+OPLUS_OBJ := $(if $(CONFIG_SM8250_SOC_DRIVERS),y,)
+OPLUS_SRC := $(srctree)/$(src)
+OPLUS_SFX :=
+else
+OPLUS_OBJ := $(if $(CONFIG_SM8250_SOC_DRIVERS),,m)
+OPLUS_SRC := $(src)
+OPLUS_SFX := _MODULE
+endif
+ccflags-y += -I$(OPLUS_SRC) -I$(OPLUS_SRC)/include -DCONFIG_USB_PD_POLICY$(OPLUS_SFX)=1
+obj-$(OPLUS_OBJ) += usbpd.o qpnp-pdphy.o
 usbpd-y := policy_engine.o

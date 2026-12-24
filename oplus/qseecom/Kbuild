@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-obj-m += qseecom.o
+OPLUS_OBJ := $(if $(KBUILD_EXTMOD),$(if $(CONFIG_SM8250_SOC_DRIVERS),,m),$(if $(CONFIG_SM8250_SOC_DRIVERS),y,))
+OPLUS_SRC := $(if $(KBUILD_EXTMOD),$(src),$(srctree)/$(src))
+obj-$(OPLUS_OBJ) += qseecom.o
 qseecom-y := qseecom_dev.o qseecom_mem.o
-ccflags-y += -I$(src)/include
+ccflags-y += -I$(OPLUS_SRC)/include

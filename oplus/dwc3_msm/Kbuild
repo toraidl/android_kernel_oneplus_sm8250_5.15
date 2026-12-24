@@ -1,7 +1,16 @@
 # SPDX-License-Identifier: GPL-2.0-only
-LINUXINCLUDE := -I$(src)/include $(LINUXINCLUDE)
-ccflags-y += -I$(src) -I$(srctree)/drivers/usb/dwc3 -I$(srctree)/drivers/usb/host \
-	-DCONFIG_USB_DWC3_MSM_MODULE=1 -DCONFIG_USB_REDRIVER_MODULE=1 \
-	-DCONFIG_USB_PD_POLICY_MODULE=1 -Wno-shift-count-overflow
-obj-m += dwc3-msm.o
+ifeq ($(KBUILD_EXTMOD),)
+OPLUS_OBJ := $(if $(CONFIG_SM8250_SOC_DRIVERS),y,)
+OPLUS_SRC := $(srctree)/$(src)
+OPLUS_SFX :=
+else
+OPLUS_OBJ := $(if $(CONFIG_SM8250_SOC_DRIVERS),,m)
+OPLUS_SRC := $(src)
+OPLUS_SFX := _MODULE
+endif
+LINUXINCLUDE := -I$(OPLUS_SRC)/include $(LINUXINCLUDE)
+ccflags-y += -I$(OPLUS_SRC) -I$(srctree)/drivers/usb/dwc3 -I$(srctree)/drivers/usb/host \
+	-DCONFIG_USB_DWC3_MSM$(OPLUS_SFX)=1 -DCONFIG_USB_REDRIVER$(OPLUS_SFX)=1 \
+	-DCONFIG_USB_PD_POLICY$(OPLUS_SFX)=1 -Wno-shift-count-overflow
+obj-$(OPLUS_OBJ) += dwc3-msm.o
 dwc3-msm-y := dwc3-msm-core.o debug_ipc.o dwc3-msm-ops.o

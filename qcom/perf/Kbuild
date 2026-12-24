@@ -1,20 +1,32 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# Qualcomm SM8250 (Kona) CPUFreq, DCVS, LLCC PMU, WALT Scheduler & TSENS Thermal DLKMs.
+ifeq ($(KBUILD_EXTMOD),)
+QCOM_OBJ := $(if $(CONFIG_SM8250_SOC_DRIVERS),y,)
+QCOM_INC := $(srctree)/qcom/include
+QCOM_SRC := $(srctree)/$(src)
+QCOM_SFX :=
+else
+QCOM_OBJ := $(if $(CONFIG_SM8250_SOC_DRIVERS),,m)
+QCOM_INC := $(src)/../include
+QCOM_SRC := $(src)
+QCOM_SFX := _MODULE
+endif
+
+# Qualcomm SM8250 (Kona) CPUFreq, DCVS, LLCC PMU, WALT Scheduler & TSENS Thermal drivers.
 # Source baseline: AU_LINUX_KERNEL.PLATFORM.2.0.R1.00.00.00.004.146 (msm-kernel@8b939bbf6d30).
 
-LINUXINCLUDE := -I$(src)/../include $(LINUXINCLUDE)
-ccflags-y += -I$(src) \
-	-DCONFIG_IPC_LOGGING_MODULE=1 \
-	-DCONFIG_QCOM_SCM_MODULE=1 \
-	-DCONFIG_ARM_QCOM_CPUFREQ_HW_MODULE=1 \
-	-DCONFIG_QCOM_LLCC_PMU_MODULE=1 \
-	-DCONFIG_QCOM_PMU_LIB_MODULE=1 \
-	-DCONFIG_QCOM_DCVS_MODULE=1 \
-	-DCONFIG_QCOM_MEMLAT_MODULE=1 \
-	-DCONFIG_QCOM_BWMON_MODULE=1 \
-	-DCONFIG_SCHED_WALT_MODULE=1 \
-	-DCONFIG_MSM_PERFORMANCE_MODULE=1 \
-	-DCONFIG_THERMAL_TSENS_LEGACY_MODULE=1
+LINUXINCLUDE := -I$(QCOM_INC) $(LINUXINCLUDE)
+ccflags-y += -I$(QCOM_SRC) \
+	-DCONFIG_IPC_LOGGING$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_SCM$(QCOM_SFX)=1 \
+	-DCONFIG_ARM_QCOM_CPUFREQ_HW$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_LLCC_PMU$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_PMU_LIB$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_DCVS$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_MEMLAT$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_BWMON$(QCOM_SFX)=1 \
+	-DCONFIG_SCHED_WALT$(QCOM_SFX)=1 \
+	-DCONFIG_MSM_PERFORMANCE$(QCOM_SFX)=1 \
+	-DCONFIG_THERMAL_TSENS_LEGACY$(QCOM_SFX)=1
 
 WALT_FLAGS := -I$(srctree)/kernel/sched -I$(srctree)/fs/proc -I$(srctree)/drivers/android
 CFLAGS_walt.o := $(WALT_FLAGS)
@@ -40,25 +52,25 @@ CFLAGS_tsens-calib.o := $(TSENS_FLAGS)
 CFLAGS_tsens-mtc.o := $(TSENS_FLAGS)
 CFLAGS_tsens1xxx.o := $(TSENS_FLAGS)
 
-obj-m += qcom-cpufreq-hw.o
-obj-m += qcom_llcc_pmu.o
+obj-$(QCOM_OBJ) += qcom-cpufreq-hw.o
+obj-$(QCOM_OBJ) += qcom_llcc_pmu.o
 
-obj-m += qcom-pmu-lib.o
+obj-$(QCOM_OBJ) += qcom-pmu-lib.o
 qcom-pmu-lib-y := pmu_lib.o
 
-obj-m += qcom-dcvs.o
+obj-$(QCOM_OBJ) += qcom-dcvs.o
 qcom-dcvs-y := dcvs.o dcvs_icc.o dcvs_epss.o trace-dcvs.o
 
-obj-m += memlat.o
-obj-m += bwmon.o
+obj-$(QCOM_OBJ) += memlat.o
+obj-$(QCOM_OBJ) += bwmon.o
 
-obj-m += sched-walt.o
+obj-$(QCOM_OBJ) += sched-walt.o
 sched-walt-y := \
 	walt.o boost.o sched_avg.o walt_halt.o core_ctl.o trace.o \
 	input-boost.o sysctl.o cpufreq_walt.o fixup.o walt_lb.o \
 	walt_rt.o walt_cfs.o walt_tp.o
 
-obj-m += msm_performance.o
+obj-$(QCOM_OBJ) += msm_performance.o
 
-obj-m += msm-tsens-driver.o
+obj-$(QCOM_OBJ) += msm-tsens-driver.o
 msm-tsens-driver-y := msm-tsens.o tsens2xxx.o tsens-dbg.o tsens-calib.o tsens-mtc.o tsens1xxx.o

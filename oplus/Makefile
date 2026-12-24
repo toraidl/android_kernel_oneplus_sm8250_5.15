@@ -9,9 +9,19 @@ ARCH ?= arm64
 CROSS_COMPILE ?= aarch64-linux-gnu-
 EXTRA_SYMVERS ?=
 
+ifeq ($(strip $(KDIR)),)
+SM8250_BUILTIN_SOC := y
+else ifneq ($(wildcard $(KDIR)/.config),)
+SM8250_BUILTIN_SOC := $(if $(shell grep -qx 'CONFIG_SM8250_SOC_DRIVERS=y' "$(KDIR)/.config" && echo y),y,)
+else
+SM8250_BUILTIN_SOC := y
+endif
+
 DEFAULT_OPLUS_SUBDIRS :=
+ifneq ($(SM8250_BUILTIN_SOC),y)
 ifeq ($(OPLUS_FEATURE_KMSG_WB),yes)
 DEFAULT_OPLUS_SUBDIRS += kmsg_wb
+endif
 endif
 
 DEFAULT_OPLUS_SUBDIRS += smp2p_sleepstate
@@ -24,11 +34,13 @@ DEFAULT_OPLUS_SUBDIRS += rq_stats
 
 DEFAULT_OPLUS_SUBDIRS += cdsp_boot
 
+ifneq ($(SM8250_BUILTIN_SOC),y)
 DEFAULT_OPLUS_SUBDIRS += reboot_mode
 
 DEFAULT_OPLUS_SUBDIRS += boot_mode
 
 DEFAULT_OPLUS_SUBDIRS += device_info
+endif
 
 DEFAULT_OPLUS_SUBDIRS += touchpanel_common
 

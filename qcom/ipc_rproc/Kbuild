@@ -1,48 +1,62 @@
 # SPDX-License-Identifier: GPL-2.0-only
+ifeq ($(KBUILD_EXTMOD),)
+QCOM_OBJ := $(if $(CONFIG_SM8250_SOC_DRIVERS),y,)
+QCOM_INC := $(srctree)/qcom/include
+QCOM_SRC := $(srctree)/$(src)
+QCOM_SFX :=
+else
+QCOM_OBJ := $(if $(CONFIG_SM8250_SOC_DRIVERS),,m)
+QCOM_INC := $(src)/../include
+QCOM_SRC := $(src)
+QCOM_SFX := _MODULE
+endif
+
 # Qualcomm SM8250 (Kona) SMD/GLINK, Remoteproc (Q6V5 PAS), QRTR-SMD, FastRPC & MHI UCI DLKMs.
 # Source baseline: AU_LINUX_KERNEL.PLATFORM.2.0.R1.00.00.00.004.146 (msm-kernel@8b939bbf6d30)
 # plus SM8250 bring-up patches (e5bi glink_probe, e5bc q6v5/pas, e5bv adsprpc/qrtr-smd, modem-r5 mhi_uci).
 
-LINUXINCLUDE := -I$(src)/../include -I$(src)/../include/uapi $(LINUXINCLUDE)
-ccflags-y += -I$(src) \
-	-DCONFIG_IPC_LOGGING_MODULE=1 \
-	-DCONFIG_QCOM_SMEM_MODULE=1 \
-	-DCONFIG_QCOM_SOCINFO_MODULE=1 \
-	-DCONFIG_QCOM_AOSS_QMP_MODULE=1 \
-	-DCONFIG_QCOM_SCM_MODULE=1 \
-	-DCONFIG_QCOM_MDT_LOADER_MODULE=1 \
-	-DCONFIG_QCOM_SECURE_BUFFER_MODULE=1 \
-	-DCONFIG_QCOM_MINIDUMP_MODULE=1 \
-	-DCONFIG_QCOM_RAMDUMP_MODULE=1 \
-	-DCONFIG_QCOM_MEM_BUF_MODULE=1 \
-	-DCONFIG_QCOM_LAZY_MAPPING_MODULE=1 \
-	-DCONFIG_QCOM_PDR_HELPERS_MODULE=1 \
-	-DCONFIG_QCOM_RPROC_COMMON_MODULE=1 \
+LINUXINCLUDE := -I$(QCOM_INC) -I$(QCOM_INC)/uapi $(LINUXINCLUDE)
+ccflags-y += -I$(QCOM_SRC) \
+	-DCONFIG_IPC_LOGGING$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_SMEM$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_SOCINFO$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_AOSS_QMP$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_SCM$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_MDT_LOADER$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_SECURE_BUFFER$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_MINIDUMP$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_RAMDUMP$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_MEM_BUF$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_LAZY_MAPPING$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_PDR_HELPERS$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_RPROC_COMMON$(QCOM_SFX)=1 \
 	-DCONFIG_RPROC_SSR_NOTIF_TIMEOUT=10000 \
-	-DCONFIG_QCOM_SYSMON_MODULE=1 \
-	-DCONFIG_RPMSG_QCOM_SMD_MODULE=1 \
-	-DCONFIG_RPMSG_QCOM_GLINK_MODULE=1 \
-	-DCONFIG_RPMSG_QCOM_GLINK_SMEM_MODULE=1 \
-	-DCONFIG_RPMSG_QCOM_GLINK_SPSS_MODULE=1 \
-	-DCONFIG_MSM_ADSPRPC_MODULE=1 \
+	-DCONFIG_QCOM_SYSMON$(QCOM_SFX)=1 \
+	-DCONFIG_RPMSG_QCOM_SMD$(QCOM_SFX)=1 \
+	-DCONFIG_RPMSG_QCOM_GLINK$(QCOM_SFX)=1 \
+	-DCONFIG_RPMSG_QCOM_GLINK_SMEM$(QCOM_SFX)=1 \
+	-DCONFIG_RPMSG_QCOM_GLINK_SPSS$(QCOM_SFX)=1 \
+	-DCONFIG_MSM_ADSPRPC$(QCOM_SFX)=1 \
 	-DCONFIG_MHI_BUS_MISC=1
 
-obj-m += qcom_smd.o
-obj-m += qcom_glink_smem.o
-obj-m += qcom_glink_spss.o
-obj-m += glink_probe.o
+obj-$(QCOM_OBJ) += qcom_smd.o
+obj-$(QCOM_OBJ) += qcom_glink_smem.o
+obj-$(QCOM_OBJ) += qcom_glink_spss.o
+obj-$(QCOM_OBJ) += glink_probe.o
 
-obj-m += rproc_qcom_common.o
+obj-$(QCOM_OBJ) += rproc_qcom_common.o
 rproc_qcom_common-y := qcom_common.o qcom_tracepoints.o
 
-obj-m += qcom_q6v5.o
-obj-m += qcom_q6v5_pas.o
+obj-$(QCOM_OBJ) += qcom_q6v5.o
+obj-$(QCOM_OBJ) += qcom_q6v5_pas.o
 
-obj-m += qrtr-smd.o
+obj-$(QCOM_OBJ) += qrtr-smd.o
 qrtr-smd-y := smd.o
 
-obj-m += frpc-adsprpc.o
+obj-$(QCOM_OBJ) += frpc-adsprpc.o
 frpc-adsprpc-y := adsprpc.o adsprpc_rpmsg.o adsprpc_compat.o
 
+ifneq ($(KBUILD_EXTMOD),)
 obj-m += mhi_dev_uci.o
+endif
 mhi_dev_uci-y := mhi_uci.o

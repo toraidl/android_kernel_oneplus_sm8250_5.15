@@ -287,7 +287,7 @@ int msm_ep_clear_ops(struct usb_ep *ep);
 int msm_ep_set_mode(struct usb_ep *ep, enum usb_hw_ep_mode mode);
 int dwc3_core_stop_hw_active_transfers(struct dwc3 *dwc);
 #else
-void dwc3_msm_notify_event(struct dwc3 *dwc,
+static inline void dwc3_msm_notify_event(struct dwc3 *dwc,
 		enum dwc3_notify_event event, unsigned int value)
 { }
 static inline int usb_gsi_ep_op(struct usb_ep *ep, void *op_data,
@@ -308,13 +308,13 @@ static inline bool msm_dwc3_reset_ep_after_lpm(struct usb_gadget *gadget)
 { return false; }
 static inline int dwc3_msm_set_dp_mode(struct device *dev, bool connected, int lanes)
 { return -ENODEV; }
-int msm_ep_update_ops(struct usb_ep *ep)
+static inline int msm_ep_update_ops(struct usb_ep *ep)
 { return -ENODEV; }
-int msm_ep_clear_ops(struct usb_ep *ep)
+static inline int msm_ep_clear_ops(struct usb_ep *ep)
 { return -ENODEV; }
-int msm_ep_set_mode(struct usb_ep *ep, enum usb_hw_ep_mode mode)
+static inline int msm_ep_set_mode(struct usb_ep *ep, enum usb_hw_ep_mode mode)
 { return -ENODEV; }
-inline int dwc3_core_stop_hw_active_transfers(struct dwc3 *dwc)
+static inline int dwc3_core_stop_hw_active_transfers(struct dwc3 *dwc)
 { return 0; }
 #endif
 

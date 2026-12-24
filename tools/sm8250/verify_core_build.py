@@ -11,15 +11,15 @@ from pathlib import Path
 
 
 EXPECTED_KMI_SHA256 = "820d01975a373c60537c8a80ea48c24a859794360948e634619db93b07dfd02c"
-CORE_ARTIFACTS = (
+BASE_CORE_ARTIFACTS = (
     "arch/arm64/boot/Image",
     "vmlinux",
     "vmlinux.symvers",
     "Module.symvers",
     "include/config/kernel.release",
     ".config",
-    "abi_symbollist.raw",
 )
+KMI_CORE_ARTIFACTS = BASE_CORE_ARTIFACTS + ("abi_symbollist.raw",)
 ALLOWED_POST_CORE_PATHS = {
     "README.md",
     "CONTRIBUTING.md",
@@ -33,7 +33,6 @@ ALLOWED_POST_CORE_PREFIXES = (
     "tools/sm8250/",
 )
 REQUIRED_CONFIG = (
-    "TRIM_UNUSED_KSYMS",
     "MODVERSIONS",
     "CFI_CLANG",
     "LTO_CLANG_THIN",
@@ -108,7 +107,7 @@ def verify_source_delta(root, core_commit, current_head):
         fail("core source changed since its build: {}".format(", ".join(unexpected)))
 
 
-def verify_artifacts(out_dir):
+def verify_artifacts(out_dir, expected_artifacts):
     manifest = out_dir / "SHA256SUMS"
     if manifest.is_symlink() or not manifest.is_file():
         fail("core SHA256SUMS is missing: {}".format(manifest))
@@ -121,9 +120,9 @@ def verify_artifacts(out_dir):
         if relative in values:
             fail("duplicate core SHA256SUMS path: {}".format(relative))
         values[relative] = digest
-    if set(values) != set(CORE_ARTIFACTS):
-        missing = sorted(set(CORE_ARTIFACTS) - set(values))
-        extra = sorted(set(values) - set(CORE_ARTIFACTS))
+    if set(values) != set(expected_artifacts):
+        missing = sorted(set(expected_artifacts) - set(values))
+        extra = sorted(set(values) - set(expected_artifacts))
         fail("core SHA256SUMS file set mismatch (missing={}, extra={})".format(missing, extra))
     for relative, expected in values.items():
         path = out_dir / relative
@@ -192,34 +191,44 @@ def main():
     config_bytes = config_path.read_bytes()
     if hashlib.sha256(config_bytes).hexdigest() != required(metadata, "config_sha256"):
         fail("core .config hash does not match metadata")
-    placeholder = b'CONFIG_UNUSED_KSYMS_WHITELIST="android/abi_symbollist.raw"'
-    if defconfig_bytes.count(placeholder) != 1:
-        fail("defconfig whitelist placeholder is missing or duplicated")
-    expected_config = defconfig_bytes.replace(
-        placeholder,
-        'CONFIG_UNUSED_KSYMS_WHITELIST="{}/abi_symbollist.raw"'.format(out_dir).encode(),
-    )
-    if config_bytes != expected_config:
-        fail("core .config differs from this defconfig beyond its O= whitelist path")
     config_text = config_bytes.decode("utf-8")
     for key in REQUIRED_CONFIG:
         if config_value(config_text, key) != "y":
             fail("CONFIG_{} must remain enabled in the core .config".format(key))
-    if config_value(config_text, "UNUSED_KSYMS_WHITELIST") != str(out_dir / "abi_symbollist.raw"):
-        fail("core .config does not point to its O= KMI whitelist")
 
-    if required(metadata, "kmi_whitelist_expected_sha256") != EXPECTED_KMI_SHA256:
-        fail("core metadata uses an unexpected KMI whitelist digest")
-    whitelist = out_dir / "abi_symbollist.raw"
-    if whitelist.is_symlink() or not whitelist.is_file():
-        fail("core KMI whitelist is missing or is not a regular file")
-    whitelist_digest = hashlib.sha256(whitelist.read_bytes()).hexdigest()
-    if whitelist_digest != EXPECTED_KMI_SHA256:
-        fail("core KMI whitelist hash does not match the pinned symbol set")
-    if required(metadata, "kmi_whitelist_sha256") != EXPECTED_KMI_SHA256:
-        fail("core metadata KMI hash is incorrect")
-    if len(whitelist.read_text(encoding="utf-8").splitlines()) != 8648:
-        fail("core KMI whitelist has an unexpected symbol count")
+    trim_unused_ksyms = config_value(config_text, "TRIM_UNUSED_KSYMS") == "y"
+    if trim_unused_ksyms:
+        placeholder = b'CONFIG_UNUSED_KSYMS_WHITELIST="android/abi_symbollist.raw"'
+        if defconfig_bytes.count(placeholder) != 1:
+            fail("defconfig whitelist placeholder is missing or duplicated")
+        expected_config = defconfig_bytes.replace(
+            placeholder,
+            'CONFIG_UNUSED_KSYMS_WHITELIST="{}/abi_symbollist.raw"'.format(out_dir).encode(),
+        )
+        if config_bytes != expected_config:
+            fail("core .config differs from this defconfig beyond its O= whitelist path")
+        if config_value(config_text, "UNUSED_KSYMS_WHITELIST") != str(out_dir / "abi_symbollist.raw"):
+            fail("core .config does not point to its O= KMI whitelist")
+
+        if required(metadata, "kmi_whitelist_expected_sha256") != EXPECTED_KMI_SHA256:
+            fail("core metadata uses an unexpected KMI whitelist digest")
+        whitelist = out_dir / "abi_symbollist.raw"
+        if whitelist.is_symlink() or not whitelist.is_file():
+            fail("core KMI whitelist is missing or is not a regular file")
+        whitelist_digest = hashlib.sha256(whitelist.read_bytes()).hexdigest()
+        if whitelist_digest != EXPECTED_KMI_SHA256:
+            fail("core KMI whitelist hash does not match the pinned symbol set")
+        if required(metadata, "kmi_whitelist_sha256") != EXPECTED_KMI_SHA256:
+            fail("core metadata KMI hash is incorrect")
+        if len(whitelist.read_text(encoding="utf-8").splitlines()) != 8648:
+            fail("core KMI whitelist has an unexpected symbol count")
+        expected_artifacts = KMI_CORE_ARTIFACTS
+    else:
+        if config_value(config_text, "SM8250_SOC_DRIVERS") != "y":
+            fail("CONFIG_SM8250_SOC_DRIVERS must remain enabled when TRIM_UNUSED_KSYMS is disabled")
+        if config_bytes != defconfig_bytes:
+            fail("core .config differs from this defconfig")
+        expected_artifacts = BASE_CORE_ARTIFACTS
 
     release_path = out_dir / "include/config/kernel.release"
     if release_path.is_symlink() or not release_path.is_file():
@@ -245,14 +254,14 @@ def main():
     if "14.0.7" not in clang_version or "r450784e" not in clang_version:
         fail("core was not built with the pinned clang-r450784e toolchain")
 
-    hashes = verify_artifacts(out_dir)
+    hashes = verify_artifacts(out_dir, expected_artifacts)
     identity_inputs = [
         core_commit,
         kernel_release,
         required(metadata, "config_sha256"),
-        EXPECTED_KMI_SHA256,
+        EXPECTED_KMI_SHA256 if trim_unused_ksyms else "sm8250-builtin",
     ]
-    identity_inputs.extend("{}={}".format(path, hashes[path]) for path in CORE_ARTIFACTS)
+    identity_inputs.extend("{}={}".format(path, hashes[path]) for path in expected_artifacts)
     identity = hashlib.sha256(("\n".join(identity_inputs) + "\n").encode()).hexdigest()
     print("core_identity={}".format(identity))
     print("clang_path={}".format(clang_path))

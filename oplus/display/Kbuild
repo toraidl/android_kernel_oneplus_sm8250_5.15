@@ -1,20 +1,29 @@
 # SPDX-License-Identifier: GPL-2.0-only
-include $(src)/config/gki_konadisp.conf
+ifeq ($(KBUILD_EXTMOD),)
+DISP_OBJ := $(if $(CONFIG_SM8250_SOC_DRIVERS),y,)
+DISP_SRC := $(srctree)/$(src)
+DISP_SFX :=
+else
+DISP_OBJ := $(if $(CONFIG_SM8250_SOC_DRIVERS),,m)
+DISP_SRC := $(src)
+DISP_SFX := _MODULE
+endif
+include $(DISP_SRC)/config/gki_konadisp.conf
 
-LINUXINCLUDE := -I$(src)/include_qcom -I$(src)/include_qcom/uapi $(LINUXINCLUDE)
-LINUX_INC := -include $(src)/config/gki_konadispconf.h \
-	-I$(src) \
-	-I$(src)/include \
-	-I$(src)/include/linux \
-	-I$(src)/include/uapi/display \
-	-I$(src)/msm \
-	-I$(src)/msm/dsi \
-	-I$(src)/msm/dp \
-	-I$(src)/msm/sde \
-	-I$(src)/rotator \
-	-I$(src)/oplus \
-	-I$(src)/include_qcom \
-	-I$(src)/include_qcom/uapi \
+LINUXINCLUDE := -I$(DISP_SRC)/include_qcom -I$(DISP_SRC)/include_qcom/uapi $(LINUXINCLUDE)
+LINUX_INC := -include $(DISP_SRC)/config/gki_konadispconf.h \
+	-I$(DISP_SRC) \
+	-I$(DISP_SRC)/include \
+	-I$(DISP_SRC)/include/linux \
+	-I$(DISP_SRC)/include/uapi/display \
+	-I$(DISP_SRC)/msm \
+	-I$(DISP_SRC)/msm/dsi \
+	-I$(DISP_SRC)/msm/dp \
+	-I$(DISP_SRC)/msm/sde \
+	-I$(DISP_SRC)/rotator \
+	-I$(DISP_SRC)/oplus \
+	-I$(DISP_SRC)/include_qcom \
+	-I$(DISP_SRC)/include_qcom/uapi \
 	-I$(srctree)/drivers/clk/qcom
 
 ccflags-y += $(LINUX_INC) \
@@ -27,9 +36,9 @@ ccflags-y += $(LINUX_INC) \
 	-D__linux__ -Wno-format -Wno-unused-but-set-variable -Wno-unused-const-variable \
 	-DMULTI_IF_NAME=\"display\" \
 	-DBUILD_TIMESTAMP=\"sm8250-5.15\" \
-	-DCONFIG_QCOM_PANEL_EVENT_NOTIFIER_MODULE=1
+	-DCONFIG_QCOM_PANEL_EVENT_NOTIFIER$(DISP_SFX)=1
 
-obj-m += msm_drm.o
+obj-$(DISP_OBJ) += msm_drm.o
 
 msm_drm-$(CONFIG_DRM_OPLUS) += \
 	oplus/oplus_dsi_support.o \

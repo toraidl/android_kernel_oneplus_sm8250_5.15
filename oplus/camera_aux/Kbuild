@@ -1,12 +1,21 @@
 # SPDX-License-Identifier: GPL-2.0-only
-ccflags-y += -I$(src)/include -I$(src)/../include -I$(srctree)/drivers/clk/qcom \
+ifeq ($(KBUILD_EXTMOD),)
+CAMAUX_BUILTIN_OBJ := $(if $(CONFIG_SM8250_SOC_DRIVERS),y,)
+CAMAUX_SRC := $(srctree)/$(src)
+else
+CAMAUX_BUILTIN_OBJ := $(if $(CONFIG_SM8250_SOC_DRIVERS),,m)
+CAMAUX_SRC := $(src)
+endif
+
+ccflags-y += -I$(CAMAUX_SRC)/include -I$(CAMAUX_SRC)/../include -I$(srctree)/drivers/clk/qcom \
 	-DCONFIG_LEDS_QPNP_FLASH_V2_MODULE=1
 
 CFLAGS_pm8008/pm8008-pinctrl-gpio.o := -I$(srctree)/drivers/pinctrl
-CFLAGS_camcc/camcc-sm8250.o := -I$(src)/camcc
-CFLAGS_videocc/videocc-sm8250.o := -I$(src)/videocc
-CFLAGS_flash_led/leds-qpnp-flash-v2.o := -I$(src)/flash_led
+CFLAGS_camcc/camcc-sm8250.o := -I$(CAMAUX_SRC)/camcc
+CFLAGS_videocc/videocc-sm8250.o := -I$(CAMAUX_SRC)/videocc
+CFLAGS_flash_led/leds-qpnp-flash-v2.o := -I$(CAMAUX_SRC)/flash_led
 
+ifneq ($(KBUILD_EXTMOD),)
 obj-m += qcom-i2c-pmic.o qcom_pm8008-regulator.o pm8008-pinctrl-gpio.o
 qcom-i2c-pmic-y := pm8008/qcom-i2c-pmic.o
 qcom_pm8008-regulator-y := pm8008/qcom_pm8008-regulator.o
@@ -15,8 +24,9 @@ pm8008-pinctrl-gpio-y := pm8008/pm8008-pinctrl-gpio.o
 obj-m += camcc-sm8250.o
 camcc-sm8250-y := camcc/camcc-sm8250.o
 
-obj-m += videocc-sm8250.o
-videocc-sm8250-y := videocc/videocc-sm8250.o
-
 obj-m += leds-qpnp-flash-v2.o
 leds-qpnp-flash-v2-y := flash_led/leds-qpnp-flash-v2.o
+endif
+
+obj-$(CAMAUX_BUILTIN_OBJ) += videocc-sm8250.o
+videocc-sm8250-y := videocc/videocc-sm8250.o

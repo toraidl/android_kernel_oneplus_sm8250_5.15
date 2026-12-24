@@ -1,20 +1,32 @@
 # SPDX-License-Identifier: GPL-2.0-only
+ifeq ($(KBUILD_EXTMOD),)
+QCOM_OBJ := $(if $(CONFIG_SM8250_SOC_DRIVERS),y,)
+QCOM_INC := $(srctree)/qcom/include
+QCOM_SRC := $(srctree)/$(src)
+QCOM_SFX :=
+else
+QCOM_OBJ := $(if $(CONFIG_SM8250_SOC_DRIVERS),,m)
+QCOM_INC := $(src)/../include
+QCOM_SRC := $(src)
+QCOM_SFX := _MODULE
+endif
+
 # Qualcomm SM8250 (Kona) Interconnect (NoC) DLKMs.
 # Source baseline: AU_LINUX_KERNEL.PLATFORM.2.0.R1.00.00.00.004.146 (msm-kernel@8b939bbf6d30).
 
-LINUXINCLUDE := -I$(src)/../include $(LINUXINCLUDE)
-ccflags-y += -I$(src) -I$(srctree)/drivers/interconnect \
-	-DCONFIG_QCOM_COMMAND_DB_MODULE=1 \
-	-DCONFIG_QCOM_RPMH_MODULE=1 \
-	-DCONFIG_QCOM_SOCINFO_MODULE=1
+LINUXINCLUDE := -I$(QCOM_INC) $(LINUXINCLUDE)
+ccflags-y += -I$(QCOM_SRC) -I$(srctree)/drivers/interconnect \
+	-DCONFIG_QCOM_COMMAND_DB$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_RPMH$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_SOCINFO$(QCOM_SFX)=1
 
-obj-m += icc-debug.o
-obj-m += qnoc-qos.o
+obj-$(QCOM_OBJ) += icc-debug.o
+obj-$(QCOM_OBJ) += qnoc-qos.o
 
-obj-m += icc-bcm-voter.o
+obj-$(QCOM_OBJ) += icc-bcm-voter.o
 icc-bcm-voter-y := bcm-voter.o
 
-obj-m += icc-rpmh.o
+obj-$(QCOM_OBJ) += icc-rpmh.o
 
-obj-m += qnoc-kona.o
+obj-$(QCOM_OBJ) += qnoc-kona.o
 qnoc-kona-y := kona.o

@@ -1,10 +1,15 @@
 # SPDX-License-Identifier: GPL-2.0-only
-obj-m += qrtr.o
+OPLUS_OBJ := $(if $(KBUILD_EXTMOD),$(if $(CONFIG_SM8250_SOC_DRIVERS),,m),$(if $(CONFIG_SM8250_SOC_DRIVERS),y,))
+OPLUS_SRC := $(if $(KBUILD_EXTMOD),$(src),$(srctree)/$(src))
+
+obj-$(OPLUS_OBJ) += qrtr.o
 qrtr-y := af_qrtr.o ns.o
-ccflags-y += -I$(src)/include -I$(src) \
+ccflags-y += -I$(OPLUS_SRC)/include -I$(OPLUS_SRC) \
 	-DCONFIG_IPC_LOGGING=1 \
 	-DCONFIG_QRTR_NODE_ID=1 \
 	-DCONFIG_QRTR_WAKEUP_MS=0
 
+ifneq ($(KBUILD_EXTMOD),)
 obj-m += qrtr_mhi.o
 qrtr_mhi-y := mhi.o
+endif

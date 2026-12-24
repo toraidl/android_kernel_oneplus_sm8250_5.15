@@ -1,11 +1,21 @@
 # SPDX-License-Identifier: GPL-2.0-only
-obj-m += arm_smmu.o
+ifeq ($(KBUILD_EXTMOD),)
+OPLUS_SMMU_OBJ := $(if $(CONFIG_SM8250_SOC_DRIVERS),y,)
+SMMU_DIR := $(srctree)/$(src)
+SMMU_SFX :=
+else
+OPLUS_SMMU_OBJ := $(if $(CONFIG_SM8250_SOC_DRIVERS),,m)
+SMMU_DIR := $(src)
+SMMU_SFX := _MODULE
+endif
+
+obj-$(OPLUS_SMMU_OBJ) += arm_smmu.o
 arm_smmu-objs := arm-smmu.o arm-smmu-impl.o arm-smmu-nvidia.o \
 	arm-smmu-qcom.o arm-smmu-qcom-pm.o arm-smmu-debug.o
 
-LINUXINCLUDE := -I$(src) -I$(src)/include $(LINUXINCLUDE)
+LINUXINCLUDE := -I$(SMMU_DIR) -I$(SMMU_DIR)/include $(LINUXINCLUDE)
 ccflags-y += -I$(srctree)/drivers/iommu \
-	-DCONFIG_ARM_SMMU_MODULE=1 \
-	-DCONFIG_ARM_SMMU_QCOM_MODULE=1 \
+	-DCONFIG_ARM_SMMU$(SMMU_SFX)=1 \
+	-DCONFIG_ARM_SMMU_QCOM$(SMMU_SFX)=1 \
 	-DCONFIG_IOMMU_IO_PGTABLE_FAST=1 \
-	-DCONFIG_QTI_IOMMU_SUPPORT_MODULE=1
+	-DCONFIG_QTI_IOMMU_SUPPORT$(SMMU_SFX)=1

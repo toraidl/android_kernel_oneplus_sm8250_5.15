@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+menu "SM8250 (Kona) SoC Platform Drivers"
+
+config SM8250_SOC_DRIVERS
+	bool "Build Qualcomm SM8250 (Kona) core SoC and boot drivers into vmlinux"
+	depends on ARM64
+	default y
+	help
+	  Link core Qualcomm SM8250 (Kona) SoC and boot-essential platform
+	  drivers (base, SPMI, clocks, interconnect, pinctrl, SCM/minidump/
+	  IOMMU/SMMU, DMA-buf heaps, UFS/ICE, USB/PD/charging, display/DRM,
+	  KGSL, QSEECom, IPC/remoteproc, perf/WALT, device_info, boot/reboot
+	  mode, and kmsg_wb) directly into vmlinux.
+
+	  Runtime, peripheral, audio, camera, wireless, baseband, touch, and
+	  OPLUS extension drivers remain out-of-tree vendor modules.
+
+endmenu

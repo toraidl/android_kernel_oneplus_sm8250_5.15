@@ -1,3 +1,3 @@
 # SPDX-License-Identifier: GPL-2.0-only
-obj-m := boot_mode.o
-ccflags-y += -Wall -Werror
+OPLUS_OBJ := $(if $(KBUILD_EXTMOD),$(if $(CONFIG_SM8250_SOC_DRIVERS),,m),$(if $(CONFIG_SM8250_SOC_DRIVERS),y,))
+obj-$(OPLUS_OBJ) += boot_mode.o

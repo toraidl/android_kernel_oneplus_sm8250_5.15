@@ -1,37 +1,49 @@
 # SPDX-License-Identifier: GPL-2.0-only
+ifeq ($(KBUILD_EXTMOD),)
+QCOM_OBJ := $(if $(CONFIG_SM8250_SOC_DRIVERS),y,)
+QCOM_INC := $(srctree)/qcom/include
+QCOM_SRC := $(srctree)/$(src)
+QCOM_SFX :=
+else
+QCOM_OBJ := $(if $(CONFIG_SM8250_SOC_DRIVERS),,m)
+QCOM_INC := $(src)/../include
+QCOM_SRC := $(src)
+QCOM_SFX := _MODULE
+endif
+
 # Qualcomm SM8250 (Kona) Layer 0/1 Core SoC Base DLKMs.
 # Source baseline: AU_LINUX_KERNEL.PLATFORM.2.0.R1.00.00.00.004.146 (msm-kernel@8b939bbf6d30)
 # plus Oplus mdmrst (vendor/oplus/hardware/radio/mdmrst/common/oplus_mdmrst.c).
 
-LINUXINCLUDE := -I$(src)/../include $(LINUXINCLUDE)
-ccflags-y += -I$(src) -I$(srctree)/drivers/hwspinlock \
-	-DCONFIG_IPC_LOGGING_MODULE=1 \
+LINUXINCLUDE := -I$(QCOM_INC) $(LINUXINCLUDE)
+ccflags-y += -I$(QCOM_SRC) -I$(srctree)/drivers/hwspinlock \
+	-DCONFIG_IPC_LOGGING$(QCOM_SFX)=1 \
 	-DCONFIG_IPC_LOG_MINIDUMP_BUFFERS=0 \
-	-DCONFIG_QCOM_COMMAND_DB_MODULE=1 \
-	-DCONFIG_QCOM_SMEM_MODULE=1 \
-	-DCONFIG_QCOM_SOCINFO_MODULE=1 \
-	-DCONFIG_QCOM_RAMDUMP_MODULE=1 \
-	-DCONFIG_QCOM_AOSS_QMP_MODULE=1 \
-	-DCONFIG_QCOM_RPMH_MODULE=1
+	-DCONFIG_QCOM_COMMAND_DB$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_SMEM$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_SOCINFO$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_RAMDUMP$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_AOSS_QMP$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_RPMH$(QCOM_SFX)=1
 
-obj-m += qcom_ipc_logging.o
+obj-$(QCOM_OBJ) += qcom_ipc_logging.o
 qcom_ipc_logging-y := ipc_logging.o ipc_logging_debug.o
 
-obj-m += cmd-db.o
-obj-m += smem.o
-obj-m += socinfo.o
-obj-m += qcom_hwspinlock.o
-obj-m += qcom_ipcc.o
-obj-m += qcom_pil_info.o
-obj-m += qcom_ramdump.o
+obj-$(QCOM_OBJ) += cmd-db.o
+obj-$(QCOM_OBJ) += smem.o
+obj-$(QCOM_OBJ) += socinfo.o
+obj-$(QCOM_OBJ) += qcom_hwspinlock.o
+obj-$(QCOM_OBJ) += qcom_ipcc.o
+obj-$(QCOM_OBJ) += qcom_pil_info.o
+obj-$(QCOM_OBJ) += qcom_ramdump.o
 
-obj-m += qmi_helpers.o
+obj-$(QCOM_OBJ) += qmi_helpers.o
 qmi_helpers-y := qmi_encdec.o qmi_interface.o
 
-obj-m += qcom_aoss.o
+obj-$(QCOM_OBJ) += qcom_aoss.o
 
-obj-m += qcom_rpmh.o
+obj-$(QCOM_OBJ) += qcom_rpmh.o
 qcom_rpmh-y := rpmh-rsc.o rpmh.o
 
-obj-m += smp2p.o
-obj-m += oplus_mdmrst.o
+obj-$(QCOM_OBJ) += smp2p.o
+obj-$(QCOM_OBJ) += oplus_mdmrst.o

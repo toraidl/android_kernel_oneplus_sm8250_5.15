@@ -1,21 +1,33 @@
 # SPDX-License-Identifier: GPL-2.0-only
+ifeq ($(KBUILD_EXTMOD),)
+QCOM_OBJ := $(if $(CONFIG_SM8250_SOC_DRIVERS),y,)
+QCOM_INC := $(srctree)/qcom/include
+QCOM_SRC := $(srctree)/$(src)
+QCOM_SFX :=
+else
+QCOM_OBJ := $(if $(CONFIG_SM8250_SOC_DRIVERS),,m)
+QCOM_INC := $(src)/../include
+QCOM_SRC := $(src)
+QCOM_SFX := _MODULE
+endif
+
 # Qualcomm SM8250 (Kona) UFS Storage, UFS PHY & SCSI Generic DLKMs.
 # Source baseline: AU_LINUX_KERNEL.PLATFORM.2.0.R1.00.00.00.004.146 (msm-kernel@8b939bbf6d30).
 
-LINUXINCLUDE := -I$(src)/../include $(LINUXINCLUDE)
-ccflags-y += -I$(src) -I$(srctree)/drivers/scsi/ufs -I$(srctree)/drivers/scsi \
-	-DCONFIG_IPC_LOGGING_MODULE=1 \
-	-DCONFIG_QCOM_SCM_MODULE=1 \
-	-DCONFIG_QCOM_MINIDUMP_MODULE=1 \
-	-DCONFIG_QTI_CRYPTO_COMMON_MODULE=1 \
-	-DCONFIG_SCSI_UFS_CRYPTO_QTI_MODULE=1 \
-	-DCONFIG_PHY_QCOM_UFS_MODULE=1
+LINUXINCLUDE := -I$(QCOM_INC) $(LINUXINCLUDE)
+ccflags-y += -I$(QCOM_SRC) -I$(srctree)/drivers/scsi/ufs -I$(srctree)/drivers/scsi \
+	-DCONFIG_IPC_LOGGING$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_SCM$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_MINIDUMP$(QCOM_SFX)=1 \
+	-DCONFIG_QTI_CRYPTO_COMMON$(QCOM_SFX)=1 \
+	-DCONFIG_SCSI_UFS_CRYPTO_QTI$(QCOM_SFX)=1 \
+	-DCONFIG_PHY_QCOM_UFS$(QCOM_SFX)=1
 
-obj-m += sg.o
-obj-m += phy-qcom-ufs.o
-obj-m += phy-qcom-ufs-qmp-v4.o
-obj-m += phy-qcom-ufs-qmp-v4-kona.o
-obj-m += ufshcd-crypto-qti.o
+obj-$(QCOM_OBJ) += sg.o
+obj-$(QCOM_OBJ) += phy-qcom-ufs.o
+obj-$(QCOM_OBJ) += phy-qcom-ufs-qmp-v4.o
+obj-$(QCOM_OBJ) += phy-qcom-ufs-qmp-v4-kona.o
+obj-$(QCOM_OBJ) += ufshcd-crypto-qti.o
 
-obj-m += ufs_qcom.o
+obj-$(QCOM_OBJ) += ufs_qcom.o
 ufs_qcom-y := ufs-qcom.o ufs-qcom-ice.o

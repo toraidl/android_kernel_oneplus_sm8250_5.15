@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-only
-ccflags-y += -I$(src)/include -I$(src)/oplus_smb5
+OPLUS_OBJ := $(if $(KBUILD_EXTMOD),$(if $(CONFIG_SM8250_SOC_DRIVERS),,m),$(if $(CONFIG_SM8250_SOC_DRIVERS),y,))
+OPLUS_SRC := $(if $(KBUILD_EXTMOD),$(src),$(srctree)/$(src))
+ccflags-y += -I$(OPLUS_SRC)/include -I$(OPLUS_SRC)/oplus_smb5
 
-obj-m += oplus_bq28z610_bms.o
+obj-$(OPLUS_OBJ) += oplus_bq28z610_bms.o
 oplus_bq28z610_bms-y := oplus_gauge_bms/oplus_bq28z610_bms.o
 
-obj-m += qpnp-smb5-main.o
+obj-$(OPLUS_OBJ) += qpnp-smb5-main.o
 qpnp-smb5-main-y := \
 	oplus_smb5/step-chg-jeita.o \
 	oplus_smb5/battery.o \
@@ -17,7 +19,7 @@ qpnp-smb5-main-y := \
 	oplus_smb5/smb5-iio.o \
 	oplus_smb5/smbx-get-chan.o
 
-obj-m += oplus_fastchg.o
+obj-$(OPLUS_OBJ) += oplus_fastchg.o
 oplus_fastchg-y := \
 	oplus_fastchg/oplus_fastchg_core.o \
 	oplus_fastchg/oplus_mp2650.o \

@@ -1,4 +1,10 @@
+ifeq ($(KBUILD_EXTMOD),)
+CONFIG_ARM_SMMU := y
+CONFIG_QCOM_KGSL := $(if $(CONFIG_SM8250_SOC_DRIVERS),y,)
+KGSL_PATH := $(srctree)/$(src)
+else
 CONFIG_ARM_SMMU := m
+endif
 # SPDX-License-Identifier: GPL-2.0-only
 
 KDIR := $(TOP)/kernel_platform/common
@@ -8,8 +14,10 @@ KGSL_PATH=$(src)
 endif
 
 # If we're not in an Android tree, select KGSL config
+ifneq ($(KBUILD_EXTMOD),)
 ifeq ($(ANDROID_BUILD_TOP),)
-CONFIG_QCOM_KGSL = m
+CONFIG_QCOM_KGSL = $(if $(CONFIG_SM8250_SOC_DRIVERS),,m)
+endif
 endif
 
 ifeq ($(CONFIG_ARCH_WAIPIO), y)

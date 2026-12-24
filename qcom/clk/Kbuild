@@ -1,18 +1,30 @@
 # SPDX-License-Identifier: GPL-2.0-only
+ifeq ($(KBUILD_EXTMOD),)
+QCOM_OBJ := $(if $(CONFIG_SM8250_SOC_DRIVERS),y,)
+QCOM_INC := $(srctree)/qcom/include
+QCOM_SRC := $(srctree)/$(src)
+QCOM_SFX :=
+else
+QCOM_OBJ := $(if $(CONFIG_SM8250_SOC_DRIVERS),,m)
+QCOM_INC := $(src)/../include
+QCOM_SRC := $(src)
+QCOM_SFX := _MODULE
+endif
+
 # Qualcomm SM8250 (Kona) Clock Framework, Clock Controllers & MDSS DSI 7nm PLL DLKMs.
 # Source baseline: AU_LINUX_KERNEL.PLATFORM.2.0.R1.00.00.00.004.146 (msm-kernel@8b939bbf6d30)
 # plus SM8250 4.19 DT compatibility in gpucc-sm8250.c, dispcc-sm8250.c, and mdss-pll.
 
-LINUXINCLUDE := -I$(src)/../include $(LINUXINCLUDE)
-ccflags-y += -I$(src) -I$(srctree)/drivers/clk \
-	-DCONFIG_QCOM_GDSC_REGULATOR_MODULE=1 \
-	-DCONFIG_QCOM_COMMAND_DB_MODULE=1 \
-	-DCONFIG_QCOM_RPMH_MODULE=1
+LINUXINCLUDE := -I$(QCOM_INC) $(LINUXINCLUDE)
+ccflags-y += -I$(QCOM_SRC) -I$(srctree)/drivers/clk \
+	-DCONFIG_QCOM_GDSC_REGULATOR$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_COMMAND_DB$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_RPMH$(QCOM_SFX)=1
 CFLAGS_gdsc-regulator.o := -I$(srctree)/drivers/regulator
 
-obj-m += gdsc-regulator.o
+obj-$(QCOM_OBJ) += gdsc-regulator.o
 
-obj-m += clk-qcom.o
+obj-$(QCOM_OBJ) += clk-qcom.o
 clk-qcom-y := \
 	common.o \
 	vdd-class.o \
@@ -33,10 +45,10 @@ clk-qcom-y := \
 	clk-debug.o \
 	gdsc.o
 
-obj-m += clk-rpmh.o
-obj-m += gcc-sm8250.o
-obj-m += gpucc-sm8250.o
-obj-m += dispcc-sm8250.o
+obj-$(QCOM_OBJ) += clk-rpmh.o
+obj-$(QCOM_OBJ) += gcc-sm8250.o
+obj-$(QCOM_OBJ) += gpucc-sm8250.o
+obj-$(QCOM_OBJ) += dispcc-sm8250.o
 
-obj-m += mdss-pll.o
+obj-$(QCOM_OBJ) += mdss-pll.o
 mdss-pll-y := pll_drv.o dsi_pll_7nm.o

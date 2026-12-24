@@ -7,7 +7,19 @@ ARCH ?= arm64
 CROSS_COMPILE ?= aarch64-linux-gnu-
 EXTRA_SYMVERS ?=
 
+ifeq ($(strip $(KDIR)),)
+SM8250_BUILTIN_SOC := y
+else ifneq ($(wildcard $(KDIR)/.config),)
+SM8250_BUILTIN_SOC := $(if $(shell grep -qx 'CONFIG_SM8250_SOC_DRIVERS=y' "$(KDIR)/.config" && echo y),y,)
+else
+SM8250_BUILTIN_SOC := y
+endif
+
+ifeq ($(SM8250_BUILTIN_SOC),y)
+DEFAULT_QCOM_SUBDIRS := spmi pci ipc_rproc misc
+else
 DEFAULT_QCOM_SUBDIRS := base clk icc spmi pci scm usb perf storage pinctrl ipc_rproc misc
+endif
 
 ifneq ($(strip $(QCOM_MODULES)),)
 QCOM_SUBDIRS := $(strip $(QCOM_MODULES))

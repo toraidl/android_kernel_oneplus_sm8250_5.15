@@ -1,15 +1,31 @@
 # SPDX-License-Identifier: GPL-2.0-only
+ifeq ($(KBUILD_EXTMOD),)
+QCOM_OBJ := $(if $(CONFIG_SM8250_SOC_DRIVERS),y,)
+QCOM_INC := $(srctree)/qcom/include
+QCOM_SRC := $(srctree)/$(src)
+QCOM_SFX :=
+else
+QCOM_OBJ := $(if $(CONFIG_SM8250_SOC_DRIVERS),,m)
+QCOM_INC := $(src)/../include
+QCOM_SRC := $(src)
+QCOM_SFX := _MODULE
+endif
+
 # Qualcomm SM8250 (Kona) GENI UART, Sensors SSC & Panel Event Notifier DLKMs.
 # Source baseline: AU_LINUX_KERNEL.PLATFORM.2.0.R1.00.00.00.004.146 (msm-kernel@8b939bbf6d30)
 # plus SM8250 BT UART (bringup-20261207/bt/uart), sensors_ssc regulator bring-up,
 # and panel_event_notifier NULL-guard fixes.
 
-LINUXINCLUDE := -I$(src)/../include -I$(src)/../include/uapi $(LINUXINCLUDE)
-ccflags-y += -I$(src) \
-	-DCONFIG_QCOM_PANEL_EVENT_NOTIFIER_MODULE=1 \
+LINUXINCLUDE := -I$(QCOM_INC) -I$(QCOM_INC)/uapi $(LINUXINCLUDE)
+ccflags-y += -I$(QCOM_SRC) \
+	-DCONFIG_QCOM_PANEL_EVENT_NOTIFIER$(QCOM_SFX)=1 \
 	-DOPLUS_FEATURE_DISPLAY
 CFLAGS_msm_geni_serial.o := -D__DISABLE_TRACE_MMIO__
 
+ifneq ($(KBUILD_EXTMOD),)
 obj-m += msm_geni_serial.o
+endif
+ifneq ($(KBUILD_EXTMOD),)
 obj-m += sensors_ssc.o
-obj-m += panel_event_notifier.o
+endif
+obj-$(QCOM_OBJ) += panel_event_notifier.o

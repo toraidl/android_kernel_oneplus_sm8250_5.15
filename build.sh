@@ -231,7 +231,6 @@ kbuild_build_timestamp=$KBUILD_BUILD_TIMESTAMP
 kbuild_build_user=$KBUILD_BUILD_USER
 kbuild_build_host=$KBUILD_BUILD_HOST
 kbuild_build_version=$KBUILD_BUILD_VERSION
-kmi_whitelist_expected_sha256=820d01975a373c60537c8a80ea48c24a859794360948e634619db93b07dfd02c
 build_targets=Image modules
 EOF
 
@@ -241,29 +240,49 @@ EOF
 	)
 	printf '\n=== vendor/sm8250_515_defconfig ===\n'
 	"${make_args[@]}" vendor/sm8250_515_defconfig
-	python3 "$ROOT_DIR/tools/sm8250/prepare_kmi_whitelist.py" --out-dir "$out_dir"
+	local trim_unused_ksyms=0
+	if grep -Fxq "CONFIG_TRIM_UNUSED_KSYMS=y" "$out_dir/.config"; then
+		trim_unused_ksyms=1
+		python3 "$ROOT_DIR/tools/sm8250/prepare_kmi_whitelist.py" --out-dir "$out_dir"
+	fi
 	printf '\n=== olddefconfig ===\n'
 	"${make_args[@]}" olddefconfig
-	for key in TRIM_UNUSED_KSYMS MODVERSIONS CFI_CLANG LTO_CLANG_THIN MODULES MODULE_SIG_ALL; do
+	local -a required_keys=(MODVERSIONS CFI_CLANG LTO_CLANG_THIN MODULES MODULE_SIG_ALL)
+	if [[ "$trim_unused_ksyms" -eq 1 ]]; then
+		required_keys+=(TRIM_UNUSED_KSYMS)
+	else
+		required_keys+=(SM8250_SOC_DRIVERS)
+	fi
+	for key in "${required_keys[@]}"; do
 		if ! grep -Fxq "CONFIG_${key}=y" "$out_dir/.config"; then
 			echo "error: CONFIG_${key} must remain enabled in $out_dir/.config" >&2
 			return 2
 		fi
 	done
-	local expected_whitelist="CONFIG_UNUSED_KSYMS_WHITELIST=\"$out_dir/abi_symbollist.raw\""
-	if ! grep -Fxq "$expected_whitelist" "$out_dir/.config"; then
-		echo "error: O= whitelist path was not retained in .config" >&2
-		return 2
-	fi
-	local config_sha256 whitelist_sha256
+	local config_sha256
 	config_sha256="$(sha256sum "$out_dir/.config" | awk '{print $1}')"
-	whitelist_sha256="$(sha256sum "$out_dir/abi_symbollist.raw" | awk '{print $1}')"
-	cat >> "$out_dir/build-metadata.txt" <<EOF
+	if [[ "$trim_unused_ksyms" -eq 1 ]]; then
+		local expected_whitelist="CONFIG_UNUSED_KSYMS_WHITELIST=\"$out_dir/abi_symbollist.raw\""
+		if ! grep -Fxq "$expected_whitelist" "$out_dir/.config"; then
+			echo "error: O= whitelist path was not retained in .config" >&2
+			return 2
+		fi
+		local whitelist_sha256
+		whitelist_sha256="$(sha256sum "$out_dir/abi_symbollist.raw" | awk '{print $1}')"
+		cat >> "$out_dir/build-metadata.txt" <<EOF
+kmi_whitelist_expected_sha256=820d01975a373c60537c8a80ea48c24a859794360948e634619db93b07dfd02c
 config_sha256=$config_sha256
 kmi_whitelist_sha256=$whitelist_sha256
 EOF
-	echo "config_sha256=$config_sha256"
-	echo "kmi_whitelist_sha256=$whitelist_sha256"
+		echo "config_sha256=$config_sha256"
+		echo "kmi_whitelist_sha256=$whitelist_sha256"
+	else
+		cat >> "$out_dir/build-metadata.txt" <<EOF
+sm8250_soc_drivers=y
+config_sha256=$config_sha256
+EOF
+		echo "config_sha256=$config_sha256"
+	fi
 
 	printf '\n=== Image modules ===\n'
 	"${make_args[@]}" Image modules
@@ -291,16 +310,20 @@ EOF
 			return 1
 		fi
 	done
+	local -a sha_artifacts=(
+		arch/arm64/boot/Image
+		vmlinux
+		vmlinux.symvers
+		Module.symvers
+		include/config/kernel.release
+		.config
+	)
+	if [[ "$trim_unused_ksyms" -eq 1 ]]; then
+		sha_artifacts+=(abi_symbollist.raw)
+	fi
 	{
 		cd "$out_dir"
-		sha256sum \
-			arch/arm64/boot/Image \
-			vmlinux \
-			vmlinux.symvers \
-			Module.symvers \
-			include/config/kernel.release \
-			.config \
-			abi_symbollist.raw > SHA256SUMS
+		sha256sum "${sha_artifacts[@]}" > SHA256SUMS
 	}
 	cat >> "$out_dir/build-metadata.txt" <<EOF
 kernel_release=$(cat "$out_dir/include/config/kernel.release")
@@ -495,6 +518,7 @@ cmd_modules() {
 	local normalized_modules="${requested_modules//,/ }"
 	local resolved_subdirs
 	resolved_subdirs="$(make --no-print-directory -C "$source_copy/oplus" \
+		KDIR="$kdir" \
 		OPLUS_TARGET="$target" OPLUS_PROJECT_ID="$project_id" \
 		OPLUS_FEATURE_KMSG_WB="${OPLUS_FEATURE_KMSG_WB:-yes}" \
 		OPLUS_FEATURE_HYBRIDSWAP="${OPLUS_FEATURE_HYBRIDSWAP:-no}" \
@@ -680,7 +704,7 @@ cmd_qcom_modules() {
 	local normalized_modules="${requested_modules//,/ }"
 	local resolved_subdirs
 	resolved_subdirs="$(make --no-print-directory -C "$source_copy/qcom" \
-		QCOM_MODULES="$normalized_modules" print-subdirs)"
+		KDIR="$kdir" QCOM_MODULES="$normalized_modules" print-subdirs)"
 	local subdir_arr=()
 	read -r -a subdir_arr <<< "$resolved_subdirs"
 	if [[ "${#subdir_arr[@]}" -eq 0 ]]; then

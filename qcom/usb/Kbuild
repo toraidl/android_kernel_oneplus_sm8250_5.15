@@ -1,15 +1,27 @@
 # SPDX-License-Identifier: GPL-2.0-only
+ifeq ($(KBUILD_EXTMOD),)
+QCOM_OBJ := $(if $(CONFIG_SM8250_SOC_DRIVERS),y,)
+QCOM_INC := $(srctree)/qcom/include
+QCOM_SRC := $(srctree)/$(src)
+QCOM_SFX :=
+else
+QCOM_OBJ := $(if $(CONFIG_SM8250_SOC_DRIVERS),,m)
+QCOM_INC := $(src)/../include
+QCOM_SRC := $(src)
+QCOM_SFX := _MODULE
+endif
+
 # Qualcomm SM8250 (Kona) USB PHY, Redriver & EUD DLKMs.
 # Source baseline: AU_LINUX_KERNEL.PLATFORM.2.0.R1.00.00.00.004.146 (msm-kernel@8b939bbf6d30).
 
-LINUXINCLUDE := -I$(src)/../include $(LINUXINCLUDE)
-ccflags-y += -I$(src) \
-	-DCONFIG_NOP_USB_XCEIV_MODULE=1 \
-	-DCONFIG_QCOM_SCM_MODULE=1 \
-	-DCONFIG_USB_REDRIVER_MODULE=1
+LINUXINCLUDE := -I$(QCOM_INC) $(LINUXINCLUDE)
+ccflags-y += -I$(QCOM_SRC) \
+	-DCONFIG_NOP_USB_XCEIV$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_SCM$(QCOM_SFX)=1 \
+	-DCONFIG_USB_REDRIVER$(QCOM_SFX)=1
 
-obj-m += phy-generic.o
-obj-m += phy-msm-snps-hs.o
-obj-m += phy-msm-ssusb-qmp.o
-obj-m += redriver.o
-obj-m += eud.o
+obj-$(QCOM_OBJ) += phy-generic.o
+obj-$(QCOM_OBJ) += phy-msm-snps-hs.o
+obj-$(QCOM_OBJ) += phy-msm-ssusb-qmp.o
+obj-$(QCOM_OBJ) += redriver.o
+obj-$(QCOM_OBJ) += eud.o

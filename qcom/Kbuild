@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# In-tree Kbuild traversal for built-in SM8250 SoC drivers (does not affect
+# standalone out-of-tree vendor builds invoked via `make -C qcom`).
+obj-$(CONFIG_SM8250_SOC_DRIVERS) += base/ spmi/ clk/ icc/ pinctrl/ scm/ \
+	storage/ usb/ perf/ ipc_rproc/ misc/

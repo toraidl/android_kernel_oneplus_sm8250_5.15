@@ -1,32 +1,44 @@
 # SPDX-License-Identifier: GPL-2.0-only
+ifeq ($(KBUILD_EXTMOD),)
+QCOM_OBJ := $(if $(CONFIG_SM8250_SOC_DRIVERS),y,)
+QCOM_INC := $(srctree)/qcom/include
+QCOM_SRC := $(srctree)/$(src)
+QCOM_SFX :=
+else
+QCOM_OBJ := $(if $(CONFIG_SM8250_SOC_DRIVERS),,m)
+QCOM_INC := $(src)/../include
+QCOM_SRC := $(src)
+QCOM_SFX := _MODULE
+endif
+
 # Qualcomm SM8250 (Kona) SCM, Secure Memory, Minidump, IOMMU Util & DMA-Buf Heaps DLKMs.
 # Source baseline: AU_LINUX_KERNEL.PLATFORM.2.0.R1.00.00.00.004.146 (msm-kernel@8b939bbf6d30)
 # plus SM8250 qcom-scm kexec/DT shmbridge & secure_buffer Kona DMA device patches.
 
-LINUXINCLUDE := -I$(src)/../include -I$(src)/../include/uapi $(LINUXINCLUDE)
-ccflags-y += -I$(src) \
-	-DCONFIG_QCOM_SCM_MODULE=1 \
+LINUXINCLUDE := -I$(QCOM_INC) -I$(QCOM_INC)/uapi $(LINUXINCLUDE)
+ccflags-y += -I$(QCOM_SRC) \
+	-DCONFIG_QCOM_SCM$(QCOM_SFX)=1 \
 	-DCONFIG_QTEE_SHM_BRIDGE=1 \
-	-DCONFIG_QCOM_SECURE_BUFFER_MODULE=1 \
-	-DCONFIG_QCOM_MDT_LOADER_MODULE=1 \
-	-DCONFIG_QCOM_LLCC_MODULE=1 \
-	-DCONFIG_QCOM_SMEM_MODULE=1 \
-	-DCONFIG_QTI_CRYPTO_COMMON_MODULE=1 \
-	-DCONFIG_QCOM_MINIDUMP_MODULE=1 \
+	-DCONFIG_QCOM_SECURE_BUFFER$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_MDT_LOADER$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_LLCC$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_SMEM$(QCOM_SFX)=1 \
+	-DCONFIG_QTI_CRYPTO_COMMON$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_MINIDUMP$(QCOM_SFX)=1 \
 	-DCONFIG_MINIDUMP_MAX_ENTRIES=200 \
 	-DCONFIG_QCOM_MINIDUMP_SMEM=1 \
 	-DCONFIG_QCOM_MINIDUMP_PANIC_DUMP=1 \
 	-DCONFIG_QCOM_MINIDUMP_PANIC_CPU_CONTEXT=1 \
 	-DCONFIG_QCOM_MINIDUMP_FTRACE=1 \
 	-DCONFIG_QCOM_MINIDUMP_PSTORE=1 \
-	-DCONFIG_QCOM_VA_MINIDUMP_MODULE=1 \
-	-DCONFIG_QCOM_MEM_BUF_MODULE=1 \
-	-DCONFIG_QCOM_MEM_BUF_DEV_MODULE=1 \
-	-DCONFIG_QCOM_LAZY_MAPPING_MODULE=1 \
-	-DCONFIG_QTI_IOMMU_SUPPORT_MODULE=1 \
-	-DCONFIG_QCOM_IOMMU_UTIL_MODULE=1 \
+	-DCONFIG_QCOM_VA_MINIDUMP$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_MEM_BUF$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_MEM_BUF_DEV$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_LAZY_MAPPING$(QCOM_SFX)=1 \
+	-DCONFIG_QTI_IOMMU_SUPPORT$(QCOM_SFX)=1 \
+	-DCONFIG_QCOM_IOMMU_UTIL$(QCOM_SFX)=1 \
 	-DCONFIG_IOMMU_IO_PGTABLE_FAST=1 \
-	-DCONFIG_QCOM_DMABUF_HEAPS_MODULE=1 \
+	-DCONFIG_QCOM_DMABUF_HEAPS$(QCOM_SFX)=1 \
 	-DCONFIG_QCOM_DMABUF_HEAPS_SYSTEM=1 \
 	-DCONFIG_QCOM_DMABUF_HEAPS_SYSTEM_SECURE=1 \
 	-DCONFIG_QCOM_DMABUF_HEAPS_SYSTEM_UNCACHED=1 \
@@ -43,27 +55,30 @@ CFLAGS_io-pgtable-fast.o := -I$(srctree)/drivers/iommu
 CFLAGS_dma-mapping-fast.o := -I$(srctree)/drivers/iommu
 CFLAGS_qcom-dma-iommu-generic.o := -I$(srctree)/drivers/iommu
 
-obj-m += qcom-scm.o
+obj-$(QCOM_OBJ) += qcom-scm.o
 qcom-scm-y := qcom_scm.o qcom_scm-smc.o qcom_scm-legacy.o qtee_shmbridge.o
 
-obj-m += secure_buffer.o
-obj-m += mdt_loader.o
-obj-m += llcc-qcom.o
-obj-m += crypto-qti-tz.o
-obj-m += crypto-qti-common.o
+obj-$(QCOM_OBJ) += secure_buffer.o
+obj-$(QCOM_OBJ) += mdt_loader.o
+obj-$(QCOM_OBJ) += llcc-qcom.o
+obj-$(QCOM_OBJ) += crypto-qti-tz.o
+obj-$(QCOM_OBJ) += crypto-qti-common.o
 
-obj-m += minidump.o
-minidump-y := msm_minidump.o minidump_log.o md_stacktrace.o minidump_smem.o minidump_memory.o
+obj-$(QCOM_OBJ) += minidump.o
+minidump-y := msm_minidump.o minidump_log.o minidump_smem.o minidump_memory.o
+ifneq ($(KBUILD_EXTMOD),)
+minidump-y += md_stacktrace.o
+endif
 
-obj-m += qcom_va_minidump.o
+obj-$(QCOM_OBJ) += qcom_va_minidump.o
 
-obj-m += mem_buf_dev.o
+obj-$(QCOM_OBJ) += mem_buf_dev.o
 mem_buf_dev-y := mem-buf-dev.o mem_buf_dma_buf.o mem-buf-ids.o
 
-obj-m += msm_dma_iommu_mapping.o
-obj-m += iommu-logger.o
+obj-$(QCOM_OBJ) += msm_dma_iommu_mapping.o
+obj-$(QCOM_OBJ) += iommu-logger.o
 
-obj-m += qcom_iommu_util.o
+obj-$(QCOM_OBJ) += qcom_iommu_util.o
 qcom_iommu_util-y := \
 	qcom-iommu-util.o \
 	qcom-dma-iommu-generic.o \
@@ -72,7 +87,7 @@ qcom_iommu_util-y := \
 	qcom-io-pgtable-arm.o \
 	qcom-io-pgtable-alloc.o
 
-obj-m += qcom_dma_heaps.o
+obj-$(QCOM_OBJ) += qcom_dma_heaps.o
 qcom_dma_heaps-y := \
 	qcom_dma_heap.o \
 	qcom_dt_parser.o \
@@ -85,4 +100,4 @@ qcom_dma_heaps-y := \
 	qcom_carveout_heap.o \
 	qcom_bitstream_contig_heap.o
 
-obj-m += qcom_dma_heap_probe.o
+obj-$(QCOM_OBJ) += qcom_dma_heap_probe.o

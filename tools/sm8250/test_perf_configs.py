@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PERF_DIR = REPO_ROOT / "boards" / "common" / "vendor" / "etc" / "perf"
 CONFIG_515 = PERF_DIR / "5.15" / "targetresourceconfigs.xml"
+BOOST_515 = PERF_DIR / "5.15" / "perfboostsconfig.xml"
 CONFIG_618 = PERF_DIR / "6.18" / "targetresourceconfigs.xml"
 MAX_NODE_LEN = 150  # strlcpy(entry->node, node, 150) in TargetResourcesCB
 
@@ -92,10 +93,27 @@ class TestPerfConfigs(unittest.TestCase):
             cfg[(0xD, 0x16)].attrib.get("Node"),
             "/sys/devices/system/cpu/bus_dcvs/L3/boost_freq",
         )
+        self.assertEqual(
+            cfg[(0x5, 0xF)].attrib.get("Node"),
+            "/sys/devices/system/cpu/cpu0/cpufreq/walt/hispeed_freq",
+        )
+        self.assertEqual(
+            cfg[(0x5, 0x12)].attrib.get("Node"),
+            "/sys/devices/system/cpu/cpu0/cpufreq/walt/down_rate_limit_us",
+        )
+        self.assertEqual(
+            cfg[(0x5, 0x13)].attrib.get("Node"),
+            "/sys/devices/system/cpu/cpu0/cpufreq/walt/rtg_boost_freq",
+        )
         self.assertEqual(cfg[(0x2, 0x0)].attrib.get("Supported"), "no")
         self.assertEqual(cfg[(0x2, 0x1)].attrib.get("Supported"), "no")
+        self.assertEqual(cfg[(0x3, 0x7)].attrib.get("Supported"), "no")
+        self.assertEqual(cfg[(0x3, 0x8)].attrib.get("Supported"), "no")
         self.assertEqual(cfg[(0x3, 0x20)].attrib.get("Supported"), "no")
         self.assertEqual(cfg[(0x3, 0x34)].attrib.get("Supported"), "no")
+        self.assertEqual(cfg[(0xA, 0x0)].attrib.get("Supported"), "no")
+        self.assertEqual(cfg[(0xA, 0xA)].attrib.get("Supported"), "no")
+        self.assertEqual(cfg[(0xB, 0x4)].attrib.get("Supported"), "no")
 
     def test_618_config_valid_and_no_vendor_nodes(self) -> None:
         cfg = self._validate_common(CONFIG_618, "6.18")
@@ -158,6 +176,40 @@ class TestPerfConfigs(unittest.TestCase):
         self.assertEqual(kernels, {"4.19", "5.15", "6.18"})
         k419 = [e for e in elems if e.attrib.get("Kernel") == "4.19"]
         self.assertEqual(len(k419), 2)
+
+    def test_515_boost_configs_valid_and_merge_idempotent(self) -> None:
+        from merge_perf_target_configs import merge_perf_boost_configs
+
+        self.assertTrue(BOOST_515.is_file(), f"missing {BOOST_515}")
+        root = ET.parse(BOOST_515).getroot()
+        self.assertEqual(root.tag, "BoostConfigs")
+        elems = list(root.find("PerfBoost"))
+        self.assertGreaterEqual(len(elems), 15)
+
+        dead_opcodes = {"0x41800000", "0x41818000", "0x42C10000", "0x43000000", "0x43400000", "0x40CA8000"}
+        seen_515_opcodes: set[str] = set()
+        for elem in elems:
+            self.assertEqual(elem.attrib.get("Kernel"), "5.15")
+            res = elem.attrib.get("Resources", "")
+            tokens = [t.strip() for t in res.split(",") if t.strip()]
+            self.assertEqual(len(tokens) % 2, 0, f"unpaired Resources in {elem.attrib}")
+            for tok in tokens[::2]:
+                self.assertNotIn(tok, dead_opcodes, f"stale 4.19 opcode {tok} in {elem.attrib}")
+                seen_515_opcodes.add(tok)
+        self.assertTrue({"0x4303C000", "0x41844000", "0x43458000", "0x40CAC000", "0x42804000"} <= seen_515_opcodes)
+
+        stock_419 = (
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            "<BoostConfigs><PerfBoost>\n"
+            '  <Config Id="0x00001081" Type="1" Enable="true" Timeout="1000" Target="kona" Resources="0x43000000, 0x19" />\n'
+            "</PerfBoost></BoostConfigs>\n"
+        )
+        merged1 = merge_perf_boost_configs(stock_419, [BOOST_515])
+        merged2 = merge_perf_boost_configs(merged1, [BOOST_515])
+        self.assertEqual(merged1, merged2)
+        m_elems = list(ET.fromstring(merged1).find("PerfBoost"))
+        self.assertEqual({e.attrib.get("Kernel") for e in m_elems}, {"4.19", "5.15"})
+        self.assertEqual(len([e for e in m_elems if e.attrib.get("Kernel") == "4.19"]), 1)
 
 
 if __name__ == "__main__":

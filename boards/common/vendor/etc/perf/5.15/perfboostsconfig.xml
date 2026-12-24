@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<!--
+ * SM8250 (kona) 5.15 GKI Perf HAL Boost Overrides
+ *
+ * Consumed by vendor.qti.hardware.perf@2.2-service (libqti-perfd.so).
+ * PerfDataStore::BoostConfigsCB() filters <Config> entries by prefix match on
+ * the Kernel attribute against /proc/sys/kernel/osrelease ("%d.%d").
+ *
+ * Replaces dead 4.19 bus/memlat/storage/spread opcodes (0x41800000, 0x41818000,
+ * 0x42C10000, 0x43000000, 0x43400000, 0x43430100, 0x40CA8000) with verified
+ * 5.15 opcodes using real SM8250 kHz OPPs:
+ *   0x41844000 -> /sys/devices/system/cpu/bus_dcvs/LLCC/boost_freq (kHz)
+ *   0x4303C000 -> /sys/devices/system/cpu/bus_dcvs/DDR/boost_freq  (kHz)
+ *   0x43458000 -> /sys/devices/system/cpu/bus_dcvs/L3/boost_freq   (kHz)
+ *   0x40CAC000 -> /dev/cpuctl/top-app/cpu.uclamp.min               (0-100)
+ *   0x42804000 -> /sys/class/kgsl/kgsl-3d0/min_pwrlevel            (0=587MHz, 1=525MHz)
+-->
+
+<BoostConfigs>
+    <PerfBoost>
+
+        <!-- App launch boost (Type 1) -->
+        <Config
+            Id="0x00001081" Type="1" Enable="true" Timeout="1000" Target="kona" Kernel="5.15"
+            Resources="0x40C00000, 0x1, 0x40804000, 0xFFF, 0x40804100, 0xFFF, 0x40804200, 0xFFF,
+                       0x40800000, 0xFFF, 0x40800100, 0xFFF, 0x40800200, 0xFFF, 0x40400000, 0x1,
+                       0x41844000, 932984, 0x4303C000, 1804000, 0x43458000, 1612800,
+                       0x40CAC000, 50, 0x42804000, 1, 0x4281C000, 2000" />
+
+        <!-- Launch boost v2 (Type 3, omit up/downmigrate overrides) -->
+        <Config
+            Id="0x00001081" Type="3" Enable="true" Timeout="15000" Target="kona" Kernel="5.15"
+            Resources="0x40C00000, 0x3, 0x40C58000, 0x2D, 0x40C54000, 0x41,
+                       0x40C74000, 0xF0, 0x40408000, 0x63" />
+
+        <!-- Heavy/game launch boost (Type 6) -->
+        <Config
+            Id="0x00001081" Type="6" Enable="true" Timeout="2000" Target="kona" Kernel="5.15"
+            Resources="0x40C00000, 0x1, 0x40C58000, 0x2D, 0x40C54000, 0x41,
+                       0x40C74000, 0xF0, 0x40408000, 0x63,
+                       0x40800200, 0x76C, 0x40800000, 0x76C, 0x40800100, 0x4B0,
+                       0x41844000, 806000, 0x4303C000, 1555000, 0x43458000, 1420800,
+                       0x40CAC000, 40, 0x42804000, 1" />
+
+        <!-- Animation boost -->
+        <Config
+            Id="0x00001083" Enable="true" Timeout="400" Target="kona" Kernel="5.15"
+            Resources="0x40804000, 0xFFF, 0x40804100, 0xFFF, 0x40804200, 0xFFF,
+                       0x40800000, 0xFFF, 0x40800100, 0xFFF, 0x40800200, 0xFFF,
+                       0x41844000, 806000, 0x4303C000, 1555000, 0x43458000, 1420800,
+                       0x40CAC000, 50, 0x42804000, 0" />
+
+        <!-- Vertical Scroll boost (Type 1) -->
+        <Config
+            Id="0x00001080" Type="1" Enable="true" Target="kona" Fps="60" Kernel="5.15"
+            Resources="0x4303C000, 1352984, 0x41844000, 806000, 0x43458000, 1324800,
+                       0x40800000, 1200, 0x40800100, 1100, 0x40800200, 1300,
+                       0x40C00000, 0x2, 0x40CAC000, 35, 0x42804000, 1,
+                       0x40C74000, 0xFF, 0x40408000, 0x63, 0x41000000, 3" />
+        <Config
+            Id="0x00001080" Type="1" Enable="true" Target="kona" Fps="90" Kernel="5.15"
+            Resources="0x4303C000, 1352984, 0x41844000, 806000, 0x43458000, 1324800,
+                       0x40800000, 1200, 0x40800100, 1100, 0x40800200, 1300,
+                       0x40C00000, 0x2, 0x40CAC000, 35, 0x42804000, 1,
+                       0x40C74000, 0xFF, 0x40408000, 0x63, 0x41000000, 3" />
+        <Config
+            Id="0x00001080" Type="1" Enable="true" Target="kona" Fps="120" Kernel="5.15"
+            Resources="0x4303C000, 1555000, 0x41844000, 806000, 0x43458000, 1420800,
+                       0x40800000, 1300, 0x40800100, 1200, 0x40800200, 1400,
+                       0x40C00000, 0x2, 0x40CAC000, 40, 0x42804000, 0,
+                       0x40C74000, 0xFF, 0x40408000, 0x63, 0x41000000, 3" />
+        <Config
+            Id="0x00001080" Type="1" Enable="true" Target="kona" Fps="144" Kernel="5.15"
+            Resources="0x4303C000, 1555000, 0x41844000, 806000, 0x43458000, 1420800,
+                       0x40800000, 1300, 0x40800100, 1200, 0x40800200, 1400,
+                       0x40C00000, 0x2, 0x40CAC000, 40, 0x42804000, 0,
+                       0x40C74000, 0xFF, 0x40408000, 0x63, 0x41000000, 3" />
+
+        <!-- Prefling Scroll boost (Type 4) -->
+        <Config
+            Id="0x00001080" Type="4" Enable="true" Timeout="80" Target="kona" Fps="60" Kernel="5.15"
+            Resources="0x4303C000, 1352984, 0x41844000, 806000, 0x43458000, 1324800,
+                       0x40800000, 1200, 0x40800100, 1100, 0x40800200, 1300,
+                       0x40C00000, 0x2, 0x40CAC000, 35, 0x42804000, 1,
+                       0x40C74000, 0xFF, 0x40408000, 0x63, 0x41000000, 3" />
+        <Config
+            Id="0x00001080" Type="4" Enable="true" Timeout="80" Target="kona" Fps="90" Kernel="5.15"
+            Resources="0x4303C000, 1352984, 0x41844000, 806000, 0x43458000, 1324800,
+                       0x40800000, 1200, 0x40800100, 1100, 0x40800200, 1300,
+                       0x40C00000, 0x2, 0x40CAC000, 35, 0x42804000, 1,
+                       0x40C74000, 0xFF, 0x40408000, 0x63, 0x41000000, 3" />
+        <Config
+            Id="0x00001080" Type="4" Enable="true" Timeout="80" Target="kona" Fps="120" Kernel="5.15"
+            Resources="0x4303C000, 1555000, 0x41844000, 806000, 0x43458000, 1420800,
+                       0x40800000, 1300, 0x40800100, 1200, 0x40800200, 1400,
+                       0x40C00000, 0x2, 0x40CAC000, 40, 0x42804000, 0,
+                       0x40C74000, 0xFF, 0x40408000, 0x63, 0x41000000, 3" />
+        <Config
+            Id="0x00001080" Type="4" Enable="true" Timeout="80" Target="kona" Fps="144" Kernel="5.15"
+            Resources="0x4303C000, 1555000, 0x41844000, 806000, 0x43458000, 1420800,
+                       0x40800000, 1300, 0x40800100, 1200, 0x40800200, 1400,
+                       0x40C00000, 0x2, 0x40CAC000, 40, 0x42804000, 0,
+                       0x40C74000, 0xFF, 0x40408000, 0x63, 0x41000000, 3" />
+
+        <!-- Drag boost (Type 1) -->
+        <Config
+            Id="0x00001087" Type="1" Enable="true" Timeout="0" Target="kona" Fps="60" Kernel="5.15"
+            Resources="0x4303C000, 1352984, 0x41844000, 806000, 0x43458000, 1324800,
+                       0x40800000, 1200, 0x40800100, 1100, 0x40800200, 1300,
+                       0x40C00000, 0x2, 0x40CAC000, 35, 0x42804000, 1,
+                       0x40C74000, 0xFF, 0x40408000, 0x63, 0x41000000, 3" />
+        <Config
+            Id="0x00001087" Type="1" Enable="true" Timeout="0" Target="kona" Fps="90" Kernel="5.15"
+            Resources="0x4303C000, 1352984, 0x41844000, 806000, 0x43458000, 1324800,
+                       0x40800000, 1200, 0x40800100, 1100, 0x40800200, 1300,
+                       0x40C00000, 0x2, 0x40CAC000, 35, 0x42804000, 1,
+                       0x40C74000, 0xFF, 0x40408000, 0x63, 0x41000000, 3" />
+        <Config
+            Id="0x00001087" Type="1" Enable="true" Timeout="0" Target="kona" Fps="120" Kernel="5.15"
+            Resources="0x4303C000, 1555000, 0x41844000, 806000, 0x43458000, 1420800,
+                       0x40800000, 1300, 0x40800100, 1200, 0x40800200, 1400,
+                       0x40C00000, 0x2, 0x40CAC000, 40, 0x42804000, 0,
+                       0x40C74000, 0xFF, 0x40408000, 0x63, 0x41000000, 3" />
+        <Config
+            Id="0x00001087" Type="1" Enable="true" Timeout="0" Target="kona" Fps="144" Kernel="5.15"
+            Resources="0x4303C000, 1555000, 0x41844000, 806000, 0x43458000, 1420800,
+                       0x40800000, 1300, 0x40800100, 1200, 0x40800200, 1400,
+                       0x40C00000, 0x2, 0x40CAC000, 40, 0x42804000, 0,
+                       0x40C74000, 0xFF, 0x40408000, 0x63, 0x41000000, 3" />
+
+        <!-- Rotation latency boost -->
+        <Config
+            Id="0x00001089" Enable="true" Timeout="1500" Target="kona" Kernel="5.15"
+            Resources="0x40C00000, 0x1, 0x40804000, 0xFFF, 0x40804100, 0xFFF, 0x40804200, 0xFFF,
+                       0x40800000, 0xFFF, 0x40800100, 0xFFF, 0x40800200, 0xFFF" />
+
+        <!-- Rotation animation boost -->
+        <Config
+            Id="0x00001090" Enable="true" Timeout="1000" Target="kona" Kernel="5.15"
+            Resources="0x40800100, 1000, 0x42804000, 0" />
+
+        <!-- Performance mode -->
+        <Config
+            Id="0x00001091" Enable="true" Target="kona" Kernel="5.15"
+            Resources="0x40C70000, 20, 0x40CA4000, 2, 0x40800000, 1574, 0x40800100, 691, 0x40800200, 1632,
+                       0x40C74000, 0xFF, 0x40408000, 0x63" />
+
+        <!-- FPS Update from Framework (omit unsupported 0x40CA8000 sched_prefer_spread) -->
+        <Config Id="0x00001094" Type="30" Enable="true" Target="kona" Timeout="0" Kernel="5.15" Resources="0x40CA4000, 8" />
+        <Config Id="0x00001094" Type="45" Enable="true" Target="kona" Timeout="0" Kernel="5.15" Resources="0x40CA4000, 5" />
+        <Config Id="0x00001094" Type="60" Enable="true" Target="kona" Timeout="0" Kernel="5.15" Resources="0x40CA4000, 4" />
+        <Config Id="0x00001094" Type="90" Enable="true" Target="kona" Timeout="0" Kernel="5.15" Resources="0x40CA4000, 3" />
+        <Config Id="0x00001094" Type="120" Enable="true" Target="kona" Timeout="0" Kernel="5.15" Resources="0x40CA4000, 2" />
+        <Config Id="0x00001094" Type="144" Enable="true" Target="kona" Timeout="0" Kernel="5.15" Resources="0x40CA4000, 2" />
+        <Config Id="0x00001094" Type="180" Enable="true" Target="kona" Timeout="0" Kernel="5.15" Resources="0x40CA4000, 2" />
+        <Config Id="0x00001094" Type="240" Enable="true" Target="kona" Timeout="0" Kernel="5.15" Resources="0x40CA4000, 2" />
+
+        <!-- Dolphin FrameBoost Handshake -->
+        <Config Id="0x0000109E" Enable="true" Timeout="0" Target="kona" Kernel="5.15" Resources="" />
+
+    </PerfBoost>
+</BoostConfigs>

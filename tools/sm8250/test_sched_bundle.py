@@ -5,6 +5,7 @@ from pathlib import Path
 
 from export_kernel_bundle import (
     BundleError,
+    PERF_BOOST,
     PERF_TARGET,
     QCOM_POST_BOOT,
     _inspect_boot_image,
@@ -28,12 +29,16 @@ class SchedulerBundleTest(unittest.TestCase):
         self.perf.parent.mkdir(parents=True)
         self.perf.write_text('<ResourceConfigs><PerfResources><Config Node="stock"/>'
                              '</PerfResources></ResourceConfigs>')
+        self.boost = self.root / PERF_BOOST
+        self.boost.write_text('<BoostConfigs><PerfBoost><Config Id="0x1081" Resources="0x43000000, 0x19"/>'
+                              '</PerfBoost></BoostConfigs>')
 
     def test_stock_and_reexport(self):
         payload = scheduler_payload(self.root)
-        self.assertEqual(len(payload), 8)
+        self.assertEqual(len(payload), 9)
         self.assertTrue(payload[QCOM_POST_BOOT].endswith(b"echo stock\n"))
         self.assertIn(b'Node="stock"', payload[PERF_TARGET])
+        self.assertIn(b'0x4303C000', payload[PERF_BOOST])
         for rel, data in payload.items():
             path = self.root / rel
             path.parent.mkdir(parents=True, exist_ok=True)

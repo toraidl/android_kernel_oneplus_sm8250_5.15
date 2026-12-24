@@ -46,7 +46,10 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parents[1]
 sys.path.insert(0, str(SCRIPT_DIR))
 
-from merge_perf_target_configs import merge_target_resource_configs  # noqa: E402
+from merge_perf_target_configs import (  # noqa: E402
+    merge_perf_boost_configs,
+    merge_target_resource_configs,
+)
 from patch_qcom_post_boot import GUARD_BLOCK, patch_post_boot_text  # noqa: E402
 from boot_v2 import parse_boot_v2  # noqa: E402
 from elf_abi import (  # noqa: E402
@@ -86,6 +89,7 @@ _SHELL = (0, 2000, "0755", "vendor_qti_init_shell_exec")
 _CONFIG = (0, 0, "0644", "vendor_configs_file")
 QCOM_POST_BOOT = "bin/init.qcom.post_boot.sh"
 PERF_TARGET = "etc/perf/targetresourceconfigs.xml"
+PERF_BOOST = "etc/perf/perfboostsconfig.xml"
 SCHEDULER_PATHS = {
     QCOM_POST_BOOT: _SHELL,
     "bin/init.sm8250-post-boot.sh": _SHELL,
@@ -93,6 +97,7 @@ SCHEDULER_PATHS = {
     "bin/init.kernel.post_boot-kona-6.18.sh": _SHELL,
     "etc/init/init.sm8250-sched.rc": _CONFIG,
     PERF_TARGET: _CONFIG,
+    PERF_BOOST: _CONFIG,
     "etc/cgroups.json": (0, 0, "0644", "vendor_cgroup_desc_file"),
     "etc/task_profiles.json": (0, 0, "0644", "vendor_task_profiles_file"),
 }
@@ -152,7 +157,7 @@ def scheduler_payload(vroot: Path) -> dict[str, bytes]:
 
     try:
         files = {rel: regular(common, rel).read_bytes() for rel in SCHEDULER_PATHS
-                 if rel not in (QCOM_POST_BOOT, PERF_TARGET)}
+                 if rel not in (QCOM_POST_BOOT, PERF_TARGET, PERF_BOOST)}
         script, _ = patch_post_boot_text(regular(vroot, QCOM_POST_BOOT).read_text(encoding="utf-8"))
         if GUARD_BLOCK not in script:
             raise BundleError("incomplete stock post-boot guard")
@@ -166,6 +171,14 @@ def scheduler_payload(vroot: Path) -> dict[str, bytes]:
         if not {"4.19", "5.15", "6.18"} <= kernels:
             raise BundleError("missing kernel-specific Perf HAL resources")
         files[PERF_TARGET] = perf.encode()
+        boost = merge_perf_boost_configs(
+            regular(vroot, PERF_BOOST).read_text(encoding="utf-8"),
+            [regular(common, "etc/perf/5.15/perfboostsconfig.xml")],
+        )
+        boost_kernels = {entry.get("Kernel") for entry in ET.fromstring(boost).findall("PerfBoost/Config")}
+        if not {"4.19", "5.15"} <= boost_kernels:
+            raise BundleError("missing kernel-specific Perf HAL boost configs")
+        files[PERF_BOOST] = boost.encode()
         return files
     except (OSError, ValueError, ET.ParseError) as exc:
         raise BundleError(f"invalid scheduler input: {exc}") from exc

@@ -41,8 +41,8 @@
         <Config MajorValue="0x3" MinorValue="0x4" Kernel="5.15" Supported="no" />
         <Config MajorValue="0x3" MinorValue="0x5" Kernel="5.15" Supported="no" />
         <Config MajorValue="0x3" MinorValue="0x6" Kernel="5.15" Node="/proc/sys/walt/sched_init_task_load" />
-        <Config MajorValue="0x3" MinorValue="0x7" Kernel="5.15" Node="/proc/sys/walt/sched_upmigrate" />
-        <Config MajorValue="0x3" MinorValue="0x8" Kernel="5.15" Node="/proc/sys/walt/sched_downmigrate" />
+        <Config MajorValue="0x3" MinorValue="0x7" Kernel="5.15" Supported="no" /> <!-- keep post-boot WALT upmigrate intact -->
+        <Config MajorValue="0x3" MinorValue="0x8" Kernel="5.15" Supported="no" /> <!-- keep post-boot WALT downmigrate intact -->
         <Config MajorValue="0x3" MinorValue="0x9" Kernel="5.15" Supported="no" />
         <Config MajorValue="0x3" MinorValue="0xB" Kernel="5.15" Supported="no" />
         <Config MajorValue="0x3" MinorValue="0xC" Kernel="5.15" Supported="no" />
@@ -94,12 +94,12 @@
         <Config MajorValue="0x3" MinorValue="0x3B" Kernel="5.15" Node="/dev/cpuctl/foreground/cpu.uclamp.latency_sensitive" />
         <Config MajorValue="0x3" MinorValue="0x3D" Kernel="5.15" Supported="no" />
 
-        <!-- Major 0x5: schedutil governor (only rate_limit_us exists on 5.15) -->
-        <Config MajorValue="0x5" MinorValue="0xF" Kernel="5.15" Supported="no" />
-        <Config MajorValue="0x5" MinorValue="0x10" Kernel="5.15" Supported="no" />
-        <Config MajorValue="0x5" MinorValue="0x11" Kernel="5.15" Supported="no" />
-        <Config MajorValue="0x5" MinorValue="0x12" Kernel="5.15" Node="/sys/devices/system/cpu/cpu0/cpufreq/schedutil/rate_limit_us" />
-        <Config MajorValue="0x5" MinorValue="0x13" Kernel="5.15" Supported="no" />
+        <!-- Major 0x5: walt cpufreq governor tunables (default Profile C on 5.15) -->
+        <Config MajorValue="0x5" MinorValue="0xF" Kernel="5.15" Node="/sys/devices/system/cpu/cpu0/cpufreq/walt/hispeed_freq" />
+        <Config MajorValue="0x5" MinorValue="0x10" Kernel="5.15" Node="/sys/devices/system/cpu/cpu0/cpufreq/walt/hispeed_load" />
+        <Config MajorValue="0x5" MinorValue="0x11" Kernel="5.15" Node="/sys/devices/system/cpu/cpu0/cpufreq/walt/pl" />
+        <Config MajorValue="0x5" MinorValue="0x12" Kernel="5.15" Node="/sys/devices/system/cpu/cpu0/cpufreq/walt/down_rate_limit_us" />
+        <Config MajorValue="0x5" MinorValue="0x13" Kernel="5.15" Node="/sys/devices/system/cpu/cpu0/cpufreq/walt/rtg_boost_freq" />
 
         <!-- Major 0x6: CPU-LLCC BW -> bus_dcvs/LLCC (boost_freq is rw; hw_{min,max}_freq are ro) -->
         <Config MajorValue="0x6" MinorValue="0x0" Kernel="5.15" Supported="no" />
@@ -127,18 +127,20 @@
         <Config MajorValue="0x8" MinorValue="0x1" Kernel="5.15" Supported="no" />
 
         <!-- Major 0xA: GPU (kgsl-3d0 nodes exist; legacy soc:qcom,gpubw absent) -->
-        <Config MajorValue="0xA" MinorValue="0x0" Kernel="5.15" Node="/sys/class/kgsl/kgsl-3d0/default_pwrlevel" />
+        <!-- Keep default_pwrlevel and mod_percent under init ownership so perfd cannot reset tuned values -->
+        <Config MajorValue="0xA" MinorValue="0x0" Kernel="5.15" Supported="no" />
         <Config MajorValue="0xA" MinorValue="0x1" Kernel="5.15" Node="/sys/class/kgsl/kgsl-3d0/min_pwrlevel" />
         <Config MajorValue="0xA" MinorValue="0x2" Kernel="5.15" Node="/sys/class/kgsl/kgsl-3d0/max_pwrlevel" />
         <Config MajorValue="0xA" MinorValue="0x3" Kernel="5.15" Node="/sys/class/kgsl/kgsl-3d0/devfreq/min_freq" />
         <Config MajorValue="0xA" MinorValue="0x4" Kernel="5.15" Node="/sys/class/kgsl/kgsl-3d0/devfreq/max_freq" />
         <Config MajorValue="0xA" MinorValue="0x5" Kernel="5.15" Supported="no" />
         <Config MajorValue="0xA" MinorValue="0x6" Kernel="5.15" Supported="no" />
-        <Config MajorValue="0xA" MinorValue="0xA" Kernel="5.15" Node="/sys/class/kgsl/kgsl-3d0/devfreq/mod_percent" />
+        <Config MajorValue="0xA" MinorValue="0xA" Kernel="5.15" Supported="no" />
 
         <!-- Major 0xB: Misc (input_boost moved under /proc/sys/walt/input_boost) -->
         <Config MajorValue="0xB" MinorValue="0x2" Kernel="5.15" Node="/proc/sys/walt/input_boost/input_boost_freq" />
         <Config MajorValue="0xB" MinorValue="0x3" Kernel="5.15" Supported="no" /> <!-- vm/swap_ratio absent -->
+        <Config MajorValue="0xB" MinorValue="0x4" Kernel="5.15" Supported="no" /> <!-- mmc0/clk_scaling absent on 5.15 UFS -->
         <Config MajorValue="0xB" MinorValue="0x6" Kernel="5.15" Supported="no" /> <!-- process_reclaim absent -->
 
         <!-- Major 0xC: LLCC-DDR BW -> bus_dcvs/DDR (boost_freq is rw; hw_{min,max}_freq are ro) -->

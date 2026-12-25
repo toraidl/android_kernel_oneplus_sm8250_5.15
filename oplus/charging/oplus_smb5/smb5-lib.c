@@ -3419,7 +3419,7 @@ int smblib_get_prop_voltage_wls_output(struct smb_charger *chg,
 	if (!chg->wls_psy) {
 		chg->wls_psy = power_supply_get_by_name("wireless");
 		if (!chg->wls_psy) {
-			val->intval = -EINVAL;
+			val->intval = 0;
 			return 0;
 		}
 	}
@@ -3527,7 +3527,7 @@ int smblib_get_prop_dc_voltage_now(struct smb_charger *chg,
 	if (!chg->wls_psy) {
 		chg->wls_psy = power_supply_get_by_name("wireless");
 		if (!chg->wls_psy) {
-			val->intval = -EINVAL;
+			val->intval = 0;
 			return 0;
 		}
 	}

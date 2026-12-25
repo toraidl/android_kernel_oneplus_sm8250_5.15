@@ -119,9 +119,12 @@ struct oplus_rk826_dev {
 
 	/* DT parameters (SM8250 defaults) */
 	u32 vooc_version;
+	u32 vooc_fw_type;
 	u32 reply_bits;
 	int low_temp;
 	int high_temp;
+	int over_low_temp;
+	int over_high_temp;
 	int normal_high_temp;
 	int low_soc;
 	int high_soc;
@@ -458,11 +461,38 @@ static int rk826_strategy1_temp_level(struct oplus_rk826_dev *rk, int temp_deci)
 	return ret;
 }
 
+static int rk826_wire_to_logical_lvl(const struct oplus_rk826_dev *rk, int wire_lvl)
+{
+	/*
+	 * 4-bit LEMON RK826 firmware (vooc-fw-type = 7 on 19805/20809/20828)
+	 * maps 2.0A -> 0x02 and 2.5A -> 0x01 on the wire; normalize to a
+	 * strictly monotonic logical scale (1 = 2.0A, 2 = 2.5A, 3..6).
+	 */
+	if (rk->reply_bits == 4 && rk->vooc_fw_type == 7) {
+		if (wire_lvl == 0x02)
+			return 1;
+		if (wire_lvl == 0x01)
+			return 2;
+	}
+	return wire_lvl;
+}
+
+static int rk826_logical_to_wire_lvl(const struct oplus_rk826_dev *rk, int logical_lvl)
+{
+	if (rk->reply_bits == 4 && rk->vooc_fw_type == 7) {
+		if (logical_lvl == 1)
+			return 0x02;
+		if (logical_lvl == 2)
+			return 0x01;
+	}
+	return logical_lvl;
+}
+
 static int rk826_compute_current_level(struct oplus_rk826_dev *rk,
 				       const struct oplus_chg_telemetry *t)
 {
 	int max_lvl = (rk->reply_bits == 7) ? 12 : 6;
-	int lvl = rk826_strategy1_temp_level(rk, t->temp_deci);
+	int lvl = rk826_wire_to_logical_lvl(rk, rk826_strategy1_temp_level(rk, t->temp_deci));
 	int cap_lvl = clamp(oplus_svooc_max_lvl, 1, max_lvl);
 
 	/* SOC taper (stock 4.19 oplus_vooc.c lines 1717-1735) */
@@ -528,8 +558,9 @@ static int rk826_compute_current_level(struct oplus_rk826_dev *rk,
 
 	if (rk->pre_ret_info > 0 && t->soc > 75)
 		lvl = min(lvl, rk->pre_ret_info);
+	lvl = clamp(lvl, 1, max_lvl);
 	rk->pre_ret_info = lvl;
-	return clamp(lvl, 1, max_lvl);
+	return rk826_logical_to_wire_lvl(rk, lvl);
 }
 
 static int rk826_encode_soc_temp(const struct oplus_chg_telemetry *t)
@@ -571,6 +602,32 @@ static void rk826_hw_disengage_locked(struct oplus_rk826_dev *rk)
 		rk826_sleep_mcu(rk);
 }
 
+static void rk826_enter_vooc_mode_locked(struct oplus_rk826_dev *rk)
+{
+	int retries;
+
+	/*
+	 * Align with stock 4.19 oplus_vooc_fw.c:switch_fast_chg():
+	 * set clock sleep + data active, reset MCU while switch1 is 0 (AP),
+	 * poll until reset_gpio settles high (up to 10 x 5ms), then switch
+	 * D+/D- to VOOC and arm EINT without double-toggling switch1.
+	 */
+	rk826_set_clock_sleep(rk);
+	rk826_set_data_active(rk);
+	if (rk->switch_mode != OPLUS_SWITCH_NORMAL_MODE)
+		rk826_set_switch_mode(rk, OPLUS_SWITCH_NORMAL_MODE);
+	rk826_reset_mcu(rk);
+	for (retries = 0; retries < 10; retries++) {
+		if (gpio_get_value(rk->reset_gpio) == 1)
+			break;
+		usleep_range(5000, 5500);
+	}
+	if (gpio_get_value(rk->reset_gpio) != 1)
+		dev_warn(rk->dev, "rk826: reset_gpio did not settle high after reset\n");
+	rk826_set_switch_mode(rk, OPLUS_SWITCH_VOOC_MODE);
+	rk826_eint_register(rk);
+}
+
 /* Stock 4.19 reset_fastchg_after_usbout() equivalent */
 static void rk826_reset_after_usbout_locked(struct oplus_rk826_dev *rk)
 {
@@ -582,7 +639,7 @@ static void rk826_reset_after_usbout_locked(struct oplus_rk826_dev *rk)
 	rk->w_soc_temp_to_mcu = false;
 	rk->batt_temp_status = RK826_BAT_TEMP_NORMAL_HIGH;
 	rk->ramp_lvl = 1;
-	rk->volt_taper_lvl = rk->strategy_normal_cur;
+	rk->volt_taper_lvl = rk826_wire_to_logical_lvl(rk, rk->strategy_normal_cur);
 	rk->vlow_streak = 0;
 	rk->unplug_debounce = 0;
 
@@ -637,7 +694,7 @@ static void rk826_exit_fastchg_locked(struct oplus_rk826_dev *rk, const char *re
 	rk->w_soc_temp_to_mcu = false;
 	rk->batt_temp_status = RK826_BAT_TEMP_NORMAL_HIGH;
 	rk->ramp_lvl = 1;
-	rk->volt_taper_lvl = rk->strategy_normal_cur;
+	rk->volt_taper_lvl = rk826_wire_to_logical_lvl(rk, rk->strategy_normal_cur);
 	rk->vlow_streak = 0;
 	rk->unplug_debounce = 0;
 
@@ -821,10 +878,10 @@ static void rk826_fastchg_work_fn(struct work_struct *work)
 		cancel_delayed_work(&rk->check_charger_out_work);
 		if (rk->ws)
 			__pm_stay_awake(rk->ws);
-		rk->pre_ret_info = rk->strategy_normal_cur;
+		rk->pre_ret_info = rk826_wire_to_logical_lvl(rk, rk->strategy_normal_cur);
 		rk->batt_temp_status = RK826_BAT_TEMP_NORMAL_HIGH;
 		rk->ramp_lvl = 1;
-		rk->volt_taper_lvl = rk->strategy_normal_cur;
+		rk->volt_taper_lvl = rk826_wire_to_logical_lvl(rk, rk->strategy_normal_cur);
 		rk->vlow_streak = 0;
 		rk->unplug_debounce = 0;
 		rk->normalchg_disabled = false;
@@ -910,7 +967,8 @@ static void rk826_fastchg_work_fn(struct work_struct *work)
 		mod_timer(&rk->wdt_timer, jiffies + msecs_to_jiffies(RK826_WATCHDOG_MS));
 
 		safety_trip = !t.valid || !oplus_chg_is_charging_allowed() ||
-			      t.temp_deci < rk->low_temp || t.temp_deci >= rk->high_temp ||
+			      t.temp_deci < rk->over_low_temp ||
+			      t.temp_deci > rk->over_high_temp ||
 			      t.vpack_mv >= OPLUS_VPACK_HARD_OVP_MV ||
 			      (t.cells_valid &&
 			       (t.vcell_max_mv >= OPLUS_VCELL_HARD_OVP_MV ||
@@ -925,7 +983,7 @@ static void rk826_fastchg_work_fn(struct work_struct *work)
 			rk826_hw_disengage_locked(rk);
 			pending_exit = true;
 			exit_reason = "safety_limit";
-			exit_to_warm = (t.temp_deci >= rk->high_temp);
+			exit_to_warm = (t.temp_deci > rk->over_high_temp);
 			exit_to_normal = !exit_to_warm &&
 					 (t.vpack_mv >= OPLUS_VPACK_HARD_OVP_MV ||
 					  (t.cells_valid && t.vcell_max_mv >= OPLUS_VCELL_HARD_OVP_MV));
@@ -1089,9 +1147,7 @@ static void rk826_reset_adapter_locked(struct oplus_rk826_dev *rk,
 	if (oplus_chg_is_charging_allowed() && !g_oplus_chg.otg_active &&
 	    mp_vbus >= 2500) {
 		oplus_mp2650_enable_charging(true);
-		rk826_set_switch_mode(rk, OPLUS_SWITCH_VOOC_MODE);
-		rk826_reset_mcu(rk);
-		rk826_eint_register(rk);
+		rk826_enter_vooc_mode_locked(rk);
 		rk->vooc_wait_since_jiffies = jiffies;
 	}
 }
@@ -1236,9 +1292,7 @@ void oplus_rk826_evaluate_switch(const struct oplus_chg_telemetry *t)
 				 t->usb_type, t->usb_real_type, t->pd_active, t->pd_sdp ? 1 : 0,
 				 t->soc, t->temp_deci, t->vpack_mv,
 				 g_oplus_chg.sv_dummy_started ? 1 : 0);
-			rk826_set_switch_mode(rk, OPLUS_SWITCH_VOOC_MODE);
-			rk826_reset_mcu(rk);
-			rk826_eint_register(rk);
+			rk826_enter_vooc_mode_locked(rk);
 			rk->vooc_wait_since_jiffies = jiffies;
 		}
 	}
@@ -1281,9 +1335,9 @@ int oplus_rk826_dump_summary(char *buf, size_t len)
 		return scnprintf(buf, len, "rk826: not bound\n");
 
 	return scnprintf(buf, len,
-		"rk826: bound=1 ver=%u bits=%u enable=%d max_lvl=%d sw_mode=%d sv_active=%d sv_ing=%d "
+		"rk826: bound=1 ver=%u fw_type=%u bits=%u enable=%d max_lvl=%d sw_mode=%d sv_active=%d sv_ing=%d "
 		"to_norm=%d to_warm=%d dummy=%d keep=%d adapter_id=0x%02x last_rx=0x%02x last_ret=%d irqs=%u wdt=%u\n",
-		rk->vooc_version, rk->reply_bits,
+		rk->vooc_version, rk->vooc_fw_type, rk->reply_bits,
 		oplus_enable_svooc ? 1 : 0, oplus_svooc_max_lvl, rk->switch_mode,
 		g_oplus_chg.sv_active ? 1 : 0, g_oplus_chg.sv_ing ? 1 : 0,
 		g_oplus_chg.sv_to_normal ? 1 : 0, g_oplus_chg.sv_to_warm ? 1 : 0,
@@ -1380,10 +1434,16 @@ static int oplus_rk826_parse_dt(struct oplus_rk826_dev *rk)
 		rk->reply_bits = 4;
 	if (of_property_read_u32(np, "qcom,vooc-version", &rk->vooc_version))
 		rk->vooc_version = (rk->reply_bits == 7) ? 5 : 0;
+	if (of_property_read_u32(np, "qcom,vooc-fw-type", &rk->vooc_fw_type))
+		rk->vooc_fw_type = 0;
 	if (of_property_read_u32(np, "qcom,vooc-low-temp", &rk->low_temp))
 		rk->low_temp = OPLUS_VOOC_ALLOW_TEMP_MIN_DECI;
 	if (of_property_read_u32(np, "qcom,vooc-high-temp", &rk->high_temp))
 		rk->high_temp = OPLUS_VOOC_ALLOW_TEMP_MAX_DECI;
+	if (of_property_read_s32(np, "qcom,vooc_batt_over_low_temp", &rk->over_low_temp))
+		rk->over_low_temp = rk->low_temp - 5;
+	if (of_property_read_s32(np, "qcom,vooc_batt_over_high_temp", &rk->over_high_temp))
+		rk->over_high_temp = rk->high_temp;
 	if (of_property_read_u32(np, "qcom,vooc-normal-high-temp", &rk->normal_high_temp))
 		rk->normal_high_temp = OPLUS_VOOC_NORMAL_HIGH_TEMP_DECI;
 	if (of_property_read_u32(np, "qcom,vooc-low-soc", &rk->low_soc))
@@ -1453,6 +1513,7 @@ static int oplus_rk826_probe(struct i2c_client *client,
 	if (ret)
 		return ret;
 
+	rk->is_power_on = true;
 	rk->ws = wakeup_source_register(rk->dev, "oplus_rk826_ws");
 
 	/* Safe idle state: D+/D- on AP, clock high, data input */
@@ -1464,8 +1525,8 @@ static int oplus_rk826_probe(struct i2c_client *client,
 	g_oplus_chg.rk826_ready = true;
 
 	dev_info(&client->dev,
-		 "rk826 probed cleanly (ver=%u bits=%u irq=%d fw_update=disabled)\n",
-		 rk->vooc_version, rk->reply_bits, rk->data_irq);
+		 "rk826 probed cleanly (ver=%u fw_type=%u bits=%u irq=%d fw_update=disabled)\n",
+		 rk->vooc_version, rk->vooc_fw_type, rk->reply_bits, rk->data_irq);
 	oplus_chg_kick_monitor_now();
 	return 0;
 }

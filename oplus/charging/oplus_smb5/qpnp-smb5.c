@@ -889,6 +889,10 @@ static int smb5_usb_get_prop(struct power_supply *psy,
 		/* USB uses this to set SDP current */
 		val->intval = get_client_vote(chg->usb_icl_votable,
 					      USB_PSY_VOTER);
+		if (val->intval < 0)
+			val->intval = get_effective_result(chg->usb_icl_votable);
+		if (val->intval < 0)
+			val->intval = 0;
 		break;
 	case POWER_SUPPLY_PROP_POWER_NOW:
 		/* Show power rating for QC3+ adapter. */
@@ -1408,6 +1412,10 @@ static int smb5_batt_get_prop(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX:
 		pval->intval = get_client_vote(chg->fcc_votable,
 					      BATT_PROFILE_VOTER);
+		if (pval->intval < 0)
+			pval->intval = get_effective_result(chg->fcc_votable);
+		if (pval->intval < 0)
+			pval->intval = 0;
 		break;
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
 		pval->intval = get_effective_result(chg->fcc_votable);

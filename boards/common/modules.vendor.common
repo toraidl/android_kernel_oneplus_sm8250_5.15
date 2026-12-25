@@ -18,6 +18,7 @@ oplus_sensor.ko
 qpnp_power_on.ko
 msm_geni_serial.ko
 btpower.ko
+btfm_slim.ko
 nxp-nci.ko
 oplus_nfc.ko
 sm8250_pdc_wakeup.ko

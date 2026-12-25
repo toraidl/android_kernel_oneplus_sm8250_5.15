@@ -14,8 +14,10 @@ service sm8250_runtime_base_modules /vendor/bin/vendor_modprobe.sh -a -d /vendor
     oneshot
     seclabel u:r:vendor_modprobe:s0
 
-# Kona 29-DLKM audio stack (demoted from first-stage ramdisk for 0-boot-KO kernels)
-service sm8250_audio_modules /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/modules/5.15 ak4376_dlkm audio_extend_dlkm hdmi_dlkm pinctrl_wcd_dlkm q6_pdr_dlkm snd_event_dlkm stub_dlkm swr_dlkm wcd_core_dlkm mbhc_dlkm q6_notifier_dlkm wcd938x_slave_dlkm wsa881x_dlkm q6_dlkm adsp_loader_dlkm bolero_cdc_dlkm pinctrl_lpi_dlkm platform_dlkm swr_ctrl_dlkm tfa98xx-v6_dlkm usf_dlkm wcd9xxx_dlkm native_dlkm rx_macro_dlkm tx_macro_dlkm va_macro_dlkm wcd938x_dlkm wsa_macro_dlkm machine_dlkm
+# Kona audio stack (demoted from first-stage ramdisk for 0-boot-KO kernels)
+# Load cnss_utils/btpower/btfm_slim before machine_dlkm so "btfmslim_slave"
+# registers ahead of kona_asoc DAI link population for A2DP hardware offload.
+service sm8250_audio_modules /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/modules/5.15 ak4376_dlkm audio_extend_dlkm hdmi_dlkm pinctrl_wcd_dlkm q6_pdr_dlkm snd_event_dlkm stub_dlkm swr_dlkm wcd_core_dlkm mbhc_dlkm q6_notifier_dlkm wcd938x_slave_dlkm wsa881x_dlkm q6_dlkm adsp_loader_dlkm bolero_cdc_dlkm pinctrl_lpi_dlkm platform_dlkm swr_ctrl_dlkm tfa98xx-v6_dlkm usf_dlkm wcd9xxx_dlkm native_dlkm rx_macro_dlkm tx_macro_dlkm va_macro_dlkm wcd938x_dlkm wsa_macro_dlkm cnss_utils btpower btfm_slim machine_dlkm
     disabled
     oneshot
     seclabel u:r:vendor_modprobe:s0

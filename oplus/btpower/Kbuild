@@ -7,4 +7,5 @@ ccflags-y += \
 	-I$(src)/include \
 	-I$(src)/../wlan_platform/include
 
-obj-m += btpower.o
+obj-m += btpower.o btfm_slim.o
+btfm_slim-y := btfm_slim_core.o btfm_slim_codec.o btfm_slim_slave.o

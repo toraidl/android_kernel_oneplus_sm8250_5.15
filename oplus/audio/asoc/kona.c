@@ -7888,7 +7888,12 @@ static bool kona_ext_disp_codec_present(struct device *dev)
 
 static bool kona_btfmslim_present(void)
 {
-	return snd_soc_lookup_component(NULL, "btfmslim_slave") != NULL;
+	static const struct snd_soc_dai_link_component btfm_dlc = {
+		.name = "btfmslim_slave",
+		.dai_name = "btfm_bt_sco_a2dp_slim_rx",
+	};
+
+	return snd_soc_find_dai_with_mutex(&btfm_dlc) != NULL;
 }
 
 static bool kona_mi2s_direction_enabled(struct device *dev,

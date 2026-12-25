@@ -140,6 +140,15 @@ int oplus_panel_parse_bl_config(struct dsi_panel *panel)
 					panel->oplus_priv.vendor_name,
 					panel->bl_config.bl_max_level,
 					panel->bl_config.bl_normal_max_level);
+		} else if (panel->oplus_priv.vendor_name &&
+		    !strcmp(panel->oplus_priv.vendor_name, "AMB655X") &&
+		    panel->bl_config.bl_max_level == HBM_BASE_800NIT &&
+		    panel->bl_config.bl_normal_max_level <= PANEL_MAX_NOMAL_BRIGHTNESS) {
+			val = GLOBAL_HBM_CASE_1;
+			LCD_INFO("[%s] 4.19 AMB655X panel detected (bl_max=%u, bl_norm=%u): enabling GLOBAL_HBM_CASE_1\n",
+					panel->oplus_priv.vendor_name,
+					panel->bl_config.bl_max_level,
+					panel->bl_config.bl_normal_max_level);
 		} else {
 			LCD_INFO("[%s] oplus,dsi-global-hbm-case-id undefined, default to 0\n",
 					panel->oplus_priv.vendor_name);

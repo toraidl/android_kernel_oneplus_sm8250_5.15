@@ -16,10 +16,12 @@
  * bootloader/recovery cookie cannot leak into the next boot.
  */
 
+#include <linux/delay.h>
 #include <linux/init.h>
 #include <linux/io.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/notifier.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
@@ -33,7 +35,13 @@
 #define SM8250_PON_COMPAT		"qcom,qpnp-power-on"
 
 #define SM8250_PON_PERPH_SUBTYPE	0x05
+#define SM8250_PON_PS_HOLD_RST_CTL	0x5a
+#define SM8250_PON_PS_HOLD_RST_CTL2	0x5b
 #define SM8250_PON_SOFT_RB_SPARE	0x8f
+
+#define SM8250_PON_RESET_EN		BIT(7)
+#define SM8250_PON_POWER_OFF_MASK	0x0f
+#define SM8250_PON_POFF_WARM_RESET	0x01
 
 /* PON peripheral subtypes, from include/linux/input/qpnp-power-on.h */
 #define SM8250_PON_GEN1_PRIMARY		0x01
@@ -62,7 +70,10 @@
 static void __iomem *sm8250_imem;
 static struct regmap *sm8250_pon_regmap;
 static u32 sm8250_pon_base;
+static DEFINE_MUTEX(sm8250_pon_lock);
 static struct notifier_block sm8250_reboot_nb;
+
+static int sm8250_pon_probe(bool quiet);
 
 static void sm8250_write_imem(u32 magic)
 {
@@ -95,7 +106,7 @@ static void sm8250_write_pon(u8 reason)
 {
 	int shift, rc;
 
-	if (!sm8250_pon_regmap)
+	if (!sm8250_pon_regmap && sm8250_pon_probe(false))
 		return;
 
 	shift = sm8250_pon_shift();
@@ -108,13 +119,56 @@ static void sm8250_write_pon(u8 reason)
 		pr_err("sm8250_reboot_mode: PON spare write failed: %d\n", rc);
 }
 
-static void sm8250_apply(const char *mode, u32 magic, u8 reason, bool set_pon)
+static void sm8250_set_pon_warm_reset(void)
 {
-	pr_info("sm8250_reboot_mode: %s -> imem 0x%08x%s\n",
-		mode, magic, set_pon ? " + pon" : "");
+	int rc;
+
+	if (!sm8250_pon_regmap && sm8250_pon_probe(false))
+		return;
+
+	/* Mirror qpnp_pon_reset_config() PS_HOLD warm-reset sequence */
+	rc = regmap_update_bits_base(sm8250_pon_regmap,
+				     sm8250_pon_base + SM8250_PON_PS_HOLD_RST_CTL2,
+				     SM8250_PON_RESET_EN, 0, NULL, false, false);
+	if (rc)
+		goto err;
+
+	udelay(500);
+
+	rc = regmap_update_bits_base(sm8250_pon_regmap,
+				     sm8250_pon_base + SM8250_PON_PS_HOLD_RST_CTL,
+				     SM8250_PON_POWER_OFF_MASK,
+				     SM8250_PON_POFF_WARM_RESET,
+				     NULL, false, false);
+	if (rc)
+		goto err;
+
+	rc = regmap_update_bits_base(sm8250_pon_regmap,
+				     sm8250_pon_base + SM8250_PON_PS_HOLD_RST_CTL2,
+				     SM8250_PON_RESET_EN, SM8250_PON_RESET_EN,
+				     NULL, false, false);
+	if (rc)
+		goto err;
+
+	return;
+err:
+	pr_err("sm8250_reboot_mode: PON warm-reset config failed: %d\n", rc);
+}
+
+static void sm8250_apply(const char *mode, u32 magic, u8 reason, bool set_pon,
+			 bool warm_reset)
+{
 	sm8250_write_imem(magic);
 	if (set_pon)
 		sm8250_write_pon(reason);
+	if (warm_reset) {
+		reboot_mode = REBOOT_WARM;
+		sm8250_set_pon_warm_reset();
+	}
+	pr_info("sm8250_reboot_mode: %s -> imem 0x%08x%s%s\n",
+		mode, magic,
+		(set_pon && sm8250_pon_regmap) ? " + pon" : "",
+		warm_reset ? " + warm" : "");
 }
 
 static int sm8250_reboot_notify(struct notifier_block *nb, unsigned long event,
@@ -127,29 +181,30 @@ static int sm8250_reboot_notify(struct notifier_block *nb, unsigned long event,
 
 	if (cmd && !strncmp(cmd, "bootloader", 10))
 		sm8250_apply("bootloader", SM8250_MAGIC_BOOTLOADER,
-			     SM8250_REASON_BOOTLOADER, true);
+			     SM8250_REASON_BOOTLOADER, true, true);
 	else if (cmd && !strncmp(cmd, "recovery", 8))
 		sm8250_apply("recovery", SM8250_MAGIC_RECOVERY,
-			     SM8250_REASON_RECOVERY, true);
+			     SM8250_REASON_RECOVERY, true, true);
 	else if (cmd && !strcmp(cmd, "rtc"))
-		sm8250_apply("rtc", SM8250_MAGIC_RTC, SM8250_REASON_RTC, true);
+		sm8250_apply("rtc", SM8250_MAGIC_RTC,
+			     SM8250_REASON_RTC, true, true);
 	else if (cmd && !strcmp(cmd, "dm-verity device corrupted"))
 		sm8250_apply("dm-verity corrupted",
 			     SM8250_MAGIC_DMVERITY_CORRUPTED,
-			     SM8250_REASON_DMVERITY_CORRUPTED, true);
+			     SM8250_REASON_DMVERITY_CORRUPTED, true, true);
 	else if (cmd && !strcmp(cmd, "dm-verity enforcing"))
 		sm8250_apply("dm-verity enforcing",
 			     SM8250_MAGIC_DMVERITY_ENFORCE,
-			     SM8250_REASON_DMVERITY_ENFORCE, true);
+			     SM8250_REASON_DMVERITY_ENFORCE, true, true);
 	else if (cmd && !strcmp(cmd, "keys clear"))
 		sm8250_apply("keys clear", SM8250_MAGIC_KEYS_CLEAR,
-			     SM8250_REASON_KEYS_CLEAR, true);
+			     SM8250_REASON_KEYS_CLEAR, true, true);
 	else if (cmd && !strncmp(cmd, "oem-", 4)) {
 		unsigned long code;
 
 		if (!kstrtoul(cmd + 4, 16, &code))
 			sm8250_apply("oem", SM8250_MAGIC_OEM_PREFIX |
-				     (code & 0xff), 0, false);
+				     (code & 0xff), 0, false, true);
 	} else if (cmd && !strncmp(cmd, "edl", 3)) {
 		/*
 		 * The stock kernel used the emergency-download cookie and an
@@ -159,7 +214,8 @@ static int sm8250_reboot_notify(struct notifier_block *nb, unsigned long event,
 		pr_info("sm8250_reboot_mode: edl left untouched\n");
 	} else {
 		sm8250_apply(cmd && cmd[0] ? cmd : "(none)",
-			     SM8250_MAGIC_NORMAL, SM8250_REASON_NORMAL, true);
+			     SM8250_MAGIC_NORMAL, SM8250_REASON_NORMAL,
+			     true, false);
 	}
 
 	return NOTIFY_DONE;
@@ -169,13 +225,13 @@ static int sm8250_arm_set(const char *val, const struct kernel_param *kp)
 {
 	if (!strcmp(val, "bootloader"))
 		sm8250_apply("arm bootloader", SM8250_MAGIC_BOOTLOADER,
-			     SM8250_REASON_BOOTLOADER, true);
+			     SM8250_REASON_BOOTLOADER, true, false);
 	else if (!strcmp(val, "recovery"))
 		sm8250_apply("arm recovery", SM8250_MAGIC_RECOVERY,
-			     SM8250_REASON_RECOVERY, true);
+			     SM8250_REASON_RECOVERY, true, false);
 	else if (!strcmp(val, "normal"))
 		sm8250_apply("arm normal", SM8250_MAGIC_NORMAL,
-			     SM8250_REASON_NORMAL, true);
+			     SM8250_REASON_NORMAL, true, false);
 	else
 		return -EINVAL;
 
@@ -187,12 +243,15 @@ static int sm8250_status_get(char *buffer, const struct kernel_param *kp)
 	u32 imem = sm8250_imem ? __raw_readl(sm8250_imem) : 0;
 	unsigned int pon = 0;
 
+	if (!sm8250_pon_regmap)
+		sm8250_pon_probe(true);
 	if (sm8250_pon_regmap)
 		regmap_read(sm8250_pon_regmap,
 			    sm8250_pon_base + SM8250_PON_SOFT_RB_SPARE, &pon);
 
 	return scnprintf(buffer, PAGE_SIZE,
-			 "imem=0x%08x pon_spare=0x%02x\n", imem, pon);
+			 "imem=0x%08x pon_spare=0x%02x pon_bound=%d\n",
+			 imem, pon, sm8250_pon_regmap ? 1 : 0);
 }
 
 static const struct kernel_param_ops sm8250_arm_ops = {
@@ -209,11 +268,19 @@ MODULE_PARM_DESC(arm, "Arm a restart reason (bootloader|recovery|normal) without
 module_param_cb(status, &sm8250_status_ops, NULL, 0444);
 MODULE_PARM_DESC(status, "Read back IMEM restart reason and PON spare");
 
-static int __init sm8250_pon_probe(void)
+static int sm8250_pon_probe(bool quiet)
 {
 	struct device_node *np;
 	struct platform_device *pdev;
+	struct regmap *regmap;
 	const __be32 *addr;
+	u32 base = 0;
+
+	mutex_lock(&sm8250_pon_lock);
+	if (sm8250_pon_regmap) {
+		mutex_unlock(&sm8250_pon_lock);
+		return 0;
+	}
 
 	np = of_find_compatible_node(NULL, NULL, SM8250_PON_COMPAT);
 	while (np) {
@@ -228,27 +295,37 @@ static int __init sm8250_pon_probe(void)
 	}
 
 	if (!np) {
-		pr_warn("sm8250_reboot_mode: no system-reset PON node\n");
+		mutex_unlock(&sm8250_pon_lock);
+		if (!quiet)
+			pr_warn("sm8250_reboot_mode: no system-reset PON node\n");
 		return -ENODEV;
 	}
 
 	addr = of_get_address(np, 0, NULL, NULL);
 	if (addr)
-		sm8250_pon_base = be32_to_cpu(*addr);
+		base = be32_to_cpu(*addr);
 
 	pdev = of_find_device_by_node(np);
 	of_node_put(np);
 	if (!pdev) {
-		pr_warn("sm8250_reboot_mode: PON platform device missing\n");
-		return -ENODEV;
+		mutex_unlock(&sm8250_pon_lock);
+		if (!quiet)
+			pr_warn("sm8250_reboot_mode: PON platform device missing\n");
+		return -EPROBE_DEFER;
 	}
 
-	sm8250_pon_regmap = dev_get_regmap(pdev->dev.parent, NULL);
+	regmap = dev_get_regmap(pdev->dev.parent, NULL);
 	put_device(&pdev->dev);
-	if (!sm8250_pon_regmap) {
-		pr_warn("sm8250_reboot_mode: PON parent regmap missing\n");
-		return -ENODEV;
+	if (!regmap) {
+		mutex_unlock(&sm8250_pon_lock);
+		if (!quiet)
+			pr_warn("sm8250_reboot_mode: PON parent regmap missing\n");
+		return -EPROBE_DEFER;
 	}
+
+	sm8250_pon_base = base;
+	sm8250_pon_regmap = regmap;
+	mutex_unlock(&sm8250_pon_lock);
 
 	pr_info("sm8250_reboot_mode: PON base 0x%x shift %d\n",
 		sm8250_pon_base, sm8250_pon_shift());
@@ -268,8 +345,8 @@ static int __init sm8250_reboot_mode_init(void)
 	if (!sm8250_imem)
 		pr_warn("sm8250_reboot_mode: IMEM restart reason not mapped\n");
 
-	ret = sm8250_pon_probe();
-	if (!sm8250_imem && ret)
+	ret = sm8250_pon_probe(true);
+	if (!sm8250_imem && ret && ret != -EPROBE_DEFER)
 		return -ENODEV;
 
 	sm8250_reboot_nb.notifier_call = sm8250_reboot_notify;
@@ -282,7 +359,8 @@ static int __init sm8250_reboot_mode_init(void)
 	}
 
 	pr_info("sm8250_reboot_mode: ready (imem %s, pon %s)\n",
-		sm8250_imem ? "yes" : "no", sm8250_pon_regmap ? "yes" : "no");
+		sm8250_imem ? "yes" : "no",
+		sm8250_pon_regmap ? "yes" : "deferred");
 	return 0;
 }
 

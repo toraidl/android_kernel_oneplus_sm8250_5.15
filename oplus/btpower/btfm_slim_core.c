@@ -122,8 +122,13 @@ int btfm_slim_enable_ch(struct btfmslim *btfmslim, struct btfmslim_ch *ch,
 	if (!btfmslim || !ch || nchan == 0 || nchan > ARRAY_SIZE(chs))
 		return -EINVAL;
 
-	if (ch->stream)
-		return -EISCONN;
+	if (ch->stream) {
+		if (ch->rate == rates)
+			return -EISCONN;
+		BTFMSLIM_INFO("reconfiguring port=%d ch=%d rate %u -> %u",
+			      ch->port, ch->ch, ch->rate, rates);
+		btfm_slim_disable_ch(btfmslim, ch, rxport, grp, nchan);
+	}
 
 	BTFMSLIM_DBG("port: %d ch: %d rate: %u rxport: %u nchan: %u",
 		     ch->port, ch->ch, rates, rxport, nchan);
@@ -190,6 +195,7 @@ int btfm_slim_enable_ch(struct btfmslim *btfmslim, struct btfmslim_ch *ch,
 	}
 
 	ch->stream = rt;
+	ch->rate = rates;
 	BTFMSLIM_INFO("stream enabled: port=%d ch=%d rate=%u rx=%u",
 		      ch->port, ch->ch, rates, rxport);
 	return 0;
@@ -227,6 +233,7 @@ int btfm_slim_disable_ch(struct btfmslim *btfmslim, struct btfmslim_ch *ch,
 		slim_stream_unprepare(ch->stream);
 		slim_stream_free(ch->stream);
 		ch->stream = NULL;
+		ch->rate = 0;
 	}
 
 	for (i = 0; i < nchan; i++) {
@@ -323,6 +330,13 @@ int btfm_slim_hw_init(struct btfmslim *btfmslim)
 
 	btfm_slim_update_ports_for_chipset(btfmslim, chipset_ver);
 
+	/*
+	 * Force fresh logical address lookup from ADSP Manager so a BT chip
+	 * power cycle never reuses a stale cached logical address.
+	 */
+	slim_pgd->is_laddr_valid = false;
+	slim_ifd->is_laddr_valid = false;
+
 	ret = btfm_slim_get_logical_addr(slim_pgd);
 	if (ret) {
 		BTFMSLIM_ERR("failed to get PGD logical address: %d", ret);
@@ -357,6 +371,10 @@ int btfm_slim_hw_deinit(struct btfmslim *btfmslim)
 
 	mutex_lock(&btfmslim->io_lock);
 	btfmslim->enabled = 0;
+	if (btfmslim->slim_pgd)
+		btfmslim->slim_pgd->is_laddr_valid = false;
+	if (btfmslim->slim_ifd)
+		btfmslim->slim_ifd->is_laddr_valid = false;
 	mutex_unlock(&btfmslim->io_lock);
 	return 0;
 }

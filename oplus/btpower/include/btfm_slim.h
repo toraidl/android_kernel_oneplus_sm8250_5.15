@@ -44,6 +44,7 @@ struct btfmslim_ch {
 	char *name;
 	u16 port;			/* SLIMbus port number */
 	u8 ch;				/* SLIMbus shared channel number */
+	u32 rate;			/* active stream sample rate */
 	struct slim_stream_runtime *stream;
 };
 

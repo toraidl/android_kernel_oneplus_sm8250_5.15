@@ -48,9 +48,11 @@ struct btfmslim_ch {
 	struct slim_stream_runtime *stream;
 };
 
+struct platform_device;
+
 struct btfmslim {
 	struct device *dev;
-	struct device *codec_dev;
+	struct platform_device *codec_pdev;
 	struct slim_device *slim_pgd;
 	struct slim_device *slim_ifd;
 	struct mutex io_lock;

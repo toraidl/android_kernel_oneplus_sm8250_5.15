@@ -61,7 +61,7 @@ static int btfm_slim_codec_probe(struct snd_soc_component *codec)
 static int btfm_slim_dai_startup(struct snd_pcm_substream *substream,
 				 struct snd_soc_dai *dai)
 {
-	struct btfmslim *btfmslim = dai->dev->platform_data;
+	struct btfmslim *btfmslim = dev_get_drvdata(dai->dev);
 
 	BTFMSLIM_DBG("substream=%s stream=%d dai->name=%s",
 		     substream->name, substream->stream, dai->name);
@@ -71,7 +71,7 @@ static int btfm_slim_dai_startup(struct snd_pcm_substream *substream,
 static void btfm_slim_dai_shutdown(struct snd_pcm_substream *substream,
 				   struct snd_soc_dai *dai)
 {
-	struct btfmslim *btfmslim = dai->dev->platform_data;
+	struct btfmslim *btfmslim = dev_get_drvdata(dai->dev);
 	struct btfmslim_ch *ch;
 	u8 rxport, grp = false, nchan = 1;
 	int i;
@@ -119,7 +119,7 @@ static int btfm_slim_dai_hw_params(struct snd_pcm_substream *substream,
 				   struct snd_pcm_hw_params *params,
 				   struct snd_soc_dai *dai)
 {
-	struct btfmslim *btfmslim = dai->dev->platform_data;
+	struct btfmslim *btfmslim = dev_get_drvdata(dai->dev);
 
 	if (!btfmslim)
 		return -EINVAL;
@@ -134,7 +134,7 @@ static int btfm_slim_dai_hw_params(struct snd_pcm_substream *substream,
 static int btfm_slim_dai_prepare(struct snd_pcm_substream *substream,
 				 struct snd_soc_dai *dai)
 {
-	struct btfmslim *btfmslim = dai->dev->platform_data;
+	struct btfmslim *btfmslim = dev_get_drvdata(dai->dev);
 	struct btfmslim_ch *ch;
 	u8 rxport, grp = false, nchan = 1;
 	u32 rate;
@@ -196,7 +196,7 @@ static int btfm_slim_dai_set_channel_map(struct snd_soc_dai *dai,
 					 unsigned int rx_num,
 					 unsigned int *rx_slot)
 {
-	struct btfmslim *btfmslim = dai->dev->platform_data;
+	struct btfmslim *btfmslim = dev_get_drvdata(dai->dev);
 	struct btfmslim_ch *rx_chs;
 	struct btfmslim_ch *tx_chs;
 	unsigned int i;
@@ -232,7 +232,7 @@ static int btfm_slim_dai_get_channel_map(struct snd_soc_dai *dai,
 					 unsigned int *rx_num,
 					 unsigned int *rx_slot)
 {
-	struct btfmslim *btfmslim = dai->dev->platform_data;
+	struct btfmslim *btfmslim = dev_get_drvdata(dai->dev);
 	struct btfmslim_ch *ch = NULL;
 	unsigned int *slot = NULL;
 	unsigned int i, j = 0, num = 1;
@@ -369,6 +369,7 @@ static struct snd_soc_dai_driver btfmslim_dai[] = {
 };
 
 static const struct snd_soc_component_driver btfmslim_codec = {
+	.name = SLIM_SLAVE_COMPATIBLE_STR,
 	.probe = btfm_slim_codec_probe,
 };
 

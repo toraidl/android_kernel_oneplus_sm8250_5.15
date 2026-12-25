@@ -8,6 +8,7 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/platform_device.h>
 #include <linux/delay.h>
 #include <linux/jiffies.h>
 #include <linux/slab.h>
@@ -379,16 +380,37 @@ int btfm_slim_hw_deinit(struct btfmslim *btfmslim)
 	return 0;
 }
 
-static void btfm_slim_codec_dev_release(struct device *dev)
+static int btfm_slim_codec_pdev_probe(struct platform_device *pdev)
 {
-	kfree(dev);
+	struct btfmslim *btfm_slim = dev_get_drvdata(pdev->dev.parent);
+
+	if (!btfm_slim)
+		return -ENODEV;
+
+	platform_set_drvdata(pdev, btfm_slim);
+	return btfm_slim_register_codec(&pdev->dev);
 }
+
+static int btfm_slim_codec_pdev_remove(struct platform_device *pdev)
+{
+	btfm_slim_unregister_codec(&pdev->dev);
+	platform_set_drvdata(pdev, NULL);
+	return 0;
+}
+
+static struct platform_driver btfm_slim_codec_driver = {
+	.driver = {
+		.name = SLIM_SLAVE_COMPATIBLE_STR,
+	},
+	.probe = btfm_slim_codec_pdev_probe,
+	.remove = btfm_slim_codec_pdev_remove,
+};
 
 static int btfm_slim_probe(struct slim_device *slim)
 {
 	struct btfmslim *btfm_slim;
 	struct device_node *ifd_np;
-	struct device *codec_dev;
+	struct platform_device *codec_pdev;
 	int ret;
 
 	if (!slim || !slim->ctrl)
@@ -427,36 +449,29 @@ static int btfm_slim_probe(struct slim_device *slim)
 	slim_set_devicedata(slim, btfm_slim);
 
 	/*
-	 * Create a dedicated child device named "btfmslim_slave" so ASoC
-	 * component registration matches kona.c's DAI link lookup
-	 * ("btfmslim_slave" / "btfm_bt_sco_a2dp_slim_rx").
+	 * Create a bound platform_device named "btfmslim_slave" so ASoC's
+	 * fmt_single_name() sees a valid dev->driver->name and registers the
+	 * component under "btfmslim_slave" for kona.c's SLIMBUS_7 DAI links.
 	 */
-	codec_dev = kzalloc(sizeof(*codec_dev), GFP_KERNEL);
-	if (!codec_dev) {
+	codec_pdev = platform_device_alloc(SLIM_SLAVE_COMPATIBLE_STR,
+					   PLATFORM_DEVID_NONE);
+	if (!codec_pdev) {
 		ret = -ENOMEM;
 		goto err_put_ifd;
 	}
-	device_initialize(codec_dev);
-	codec_dev->parent = &slim->dev;
-	codec_dev->release = btfm_slim_codec_dev_release;
-	codec_dev->platform_data = btfm_slim;
-	ret = dev_set_name(codec_dev, "%s", SLIM_SLAVE_COMPATIBLE_STR);
+	codec_pdev->dev.parent = &slim->dev;
+	ret = platform_device_add(codec_pdev);
 	if (ret) {
-		put_device(codec_dev);
+		platform_device_put(codec_pdev);
 		goto err_put_ifd;
 	}
-	ret = device_add(codec_dev);
-	if (ret) {
-		put_device(codec_dev);
+	if (!codec_pdev->dev.driver) {
+		BTFMSLIM_ERR("btfmslim_slave codec driver did not bind");
+		platform_device_unregister(codec_pdev);
+		ret = -ENODEV;
 		goto err_put_ifd;
 	}
-	btfm_slim->codec_dev = codec_dev;
-
-	ret = btfm_slim_register_codec(codec_dev);
-	if (ret) {
-		BTFMSLIM_ERR("error registering slimbus codec: %d", ret);
-		goto err_del_codec_dev;
-	}
+	btfm_slim->codec_pdev = codec_pdev;
 
 	ret = btpower_register_slimdev(&slim->dev);
 	if (ret < 0)
@@ -465,13 +480,12 @@ static int btfm_slim_probe(struct slim_device *slim)
 			 ret);
 
 	BTFMSLIM_INFO("probed QCA SLIMbus codec (%s -> %s)",
-		      dev_name(&slim->dev), dev_name(codec_dev));
+		      dev_name(&slim->dev), dev_name(&codec_pdev->dev));
 	return 0;
 
-err_del_codec_dev:
-	device_unregister(codec_dev);
-	btfm_slim->codec_dev = NULL;
 err_put_ifd:
+	slim->dev.platform_data = NULL;
+	slim_set_devicedata(slim, NULL);
 	put_device(&btfm_slim->slim_ifd->dev);
 err_dealloc:
 	mutex_destroy(&btfm_slim->io_lock);
@@ -487,10 +501,9 @@ static void btfm_slim_remove(struct slim_device *slim)
 	if (!btfm_slim)
 		return;
 
-	if (btfm_slim->codec_dev) {
-		btfm_slim_unregister_codec(btfm_slim->codec_dev);
-		device_unregister(btfm_slim->codec_dev);
-		btfm_slim->codec_dev = NULL;
+	if (btfm_slim->codec_pdev) {
+		platform_device_unregister(btfm_slim->codec_pdev);
+		btfm_slim->codec_pdev = NULL;
 	}
 	if (btfm_slim->slim_ifd) {
 		put_device(&btfm_slim->slim_ifd->dev);
@@ -520,7 +533,29 @@ static struct slim_driver btfm_slim_driver = {
 	.id_table = btfm_slim_id,
 };
 
-module_slim_driver(btfm_slim_driver);
+static int __init btfm_slim_init(void)
+{
+	int ret;
+
+	ret = platform_driver_register(&btfm_slim_codec_driver);
+	if (ret)
+		return ret;
+
+	ret = slim_driver_register(&btfm_slim_driver);
+	if (ret)
+		platform_driver_unregister(&btfm_slim_codec_driver);
+
+	return ret;
+}
+
+static void __exit btfm_slim_exit(void)
+{
+	slim_driver_unregister(&btfm_slim_driver);
+	platform_driver_unregister(&btfm_slim_codec_driver);
+}
+
+module_init(btfm_slim_init);
+module_exit(btfm_slim_exit);
 
 MODULE_LICENSE("GPL v2");
 MODULE_DESCRIPTION("BTFM SLIMbus Slave driver for SM8250 5.15");

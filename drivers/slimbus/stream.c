@@ -407,8 +407,19 @@ int slim_stream_disable(struct slim_stream_runtime *stream)
 	struct slim_controller *ctrl = stream->dev->ctrl;
 	int ret, i;
 
-	if (ctrl->disable_stream)
-		ctrl->disable_stream(stream);
+	if (!stream->ports || !stream->num_ports)
+		return -EINVAL;
+
+	if (ctrl->disable_stream) {
+		ret = ctrl->disable_stream(stream);
+		if (ret)
+			return ret;
+
+		for (i = 0; i < stream->num_ports; i++)
+			stream->ports[i].ch.state = SLIM_CH_STATE_REMOVED;
+
+		return 0;
+	}
 
 	ret = slim_do_transfer(ctrl, &txn);
 	if (ret)

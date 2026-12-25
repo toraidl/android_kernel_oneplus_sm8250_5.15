@@ -683,14 +683,19 @@ static int va_macro_core_vote(void *handle, bool enable)
 	}
 
 	if (enable) {
-		pm_runtime_get_sync(va_priv->dev);
-		if (bolero_check_core_votes(va_priv->dev))
+		rc = pm_runtime_get_sync(va_priv->dev);
+		if (rc < 0) {
+			pm_runtime_put_noidle(va_priv->dev);
+		} else if (bolero_check_core_votes(va_priv->dev)) {
 			rc = 0;
-		else
+		} else {
+			pm_runtime_mark_last_busy(va_priv->dev);
+			pm_runtime_put_autosuspend(va_priv->dev);
 			rc = -ENOTSYNC;
+		}
 	} else {
-		pm_runtime_put_autosuspend(va_priv->dev);
 		pm_runtime_mark_last_busy(va_priv->dev);
+		pm_runtime_put_autosuspend(va_priv->dev);
 	}
 	return rc;
 }

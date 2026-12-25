@@ -2884,7 +2884,7 @@ static uint32_t get_iir_band_coeff(struct snd_soc_component *component,
 	/* Mask bits top 2 bits since they are reserved */
 	value |= ((snd_soc_component_read(component,
 				(BOLERO_CDC_RX_SIDETONE_IIR0_IIR_COEF_B2_CTL +
-				 16 * iir_idx)) & 0x3F) << 24);
+				 0x80 * iir_idx)) & 0x3F) << 24);
 
 	return value;
 }
@@ -2971,7 +2971,7 @@ static int rx_macro_iir_band_audio_mixer_put(struct snd_kcontrol *kcontrol,
 	 * Updates addr automatically for each B2 write
 	 */
 	snd_soc_component_write(component,
-		(BOLERO_CDC_RX_SIDETONE_IIR0_IIR_COEF_B1_CTL + 16 * iir_idx),
+		(BOLERO_CDC_RX_SIDETONE_IIR0_IIR_COEF_B1_CTL + 0x80 * iir_idx),
 		(band_idx * BAND_MAX * sizeof(uint32_t)) & 0x7F);
 
 	/* Store the coefficients in sidetone coeff array */
@@ -3711,14 +3711,19 @@ static int rx_macro_core_vote(void *handle, bool enable)
 	}
 
 	if (enable) {
-		pm_runtime_get_sync(rx_priv->dev);
-		if (bolero_check_core_votes(rx_priv->dev))
+		rc = pm_runtime_get_sync(rx_priv->dev);
+		if (rc < 0) {
+			pm_runtime_put_noidle(rx_priv->dev);
+		} else if (bolero_check_core_votes(rx_priv->dev)) {
 			rc = 0;
-		else
+		} else {
+			pm_runtime_mark_last_busy(rx_priv->dev);
+			pm_runtime_put_autosuspend(rx_priv->dev);
 			rc = -ENOTSYNC;
+		}
 	} else {
-		pm_runtime_put_autosuspend(rx_priv->dev);
 		pm_runtime_mark_last_busy(rx_priv->dev);
+		pm_runtime_put_autosuspend(rx_priv->dev);
 	}
 	return rc;
 }

@@ -816,6 +816,11 @@ static int qcom_slim_ngd_xfer_msg(struct slim_controller *sctrl,
 		return -EINVAL;
 	}
 
+	if (ctrl->state >= QCOM_SLIM_NGD_CTRL_ASLEEP &&
+	    !(txn->mt == SLIM_MSG_MT_SRC_REFERRED_USER &&
+	      txn->mc == SLIM_USR_MC_REPORT_SATELLITE))
+		return -EREMOTEIO;
+
 	if (!ctrl->dma_tx_channel || !ctrl->tx_base)
 		return -ENODEV;
 
@@ -1437,7 +1442,7 @@ static int qcom_slim_ngd_runtime_resume(struct device *dev)
 		ctrl->state = QCOM_SLIM_NGD_CTRL_AWAKE;
 	}
 
-	return ret;
+	return 0;
 }
 
 static int qcom_slim_ngd_enable(struct qcom_slim_ngd_ctrl *ctrl, bool enable)
@@ -1465,12 +1470,14 @@ static int qcom_slim_ngd_enable(struct qcom_slim_ngd_ctrl *ctrl, bool enable)
 		else
 			ret = pm_runtime_resume(ctrl->ctrl.dev);
 
-		if (ret) {
-			dev_err(ctrl->dev, "SLIM NGD resume failed:%d\n", ret);
+		if (ret || ctrl->state != QCOM_SLIM_NGD_CTRL_AWAKE) {
+			dev_err(ctrl->dev,
+				"SLIM NGD resume failed:%d state:%d\n",
+				ret, ctrl->state);
 			reinit_completion(&ctrl->qmi.qmi_comp);
 			qcom_slim_ngd_exit_dma(ctrl);
 			qcom_slim_qmi_exit(ctrl);
-			return ret;
+			return ret ? ret : -EIO;
 		}
 
 		pm_runtime_mark_last_busy(ctrl->ctrl.dev);
@@ -1882,12 +1889,11 @@ static int __maybe_unused qcom_slim_ngd_runtime_suspend(struct device *dev)
 	int ret = 0;
 
 	/*
-	 * Keep BAM DMA channels and posted RX descriptors alive across
-	 * runtime autosuspend (matching QTI 4.19 ngd_slim_power_down).
-	 * Tearing down and resetting BAM pipes on every 100 ms idle cycle
-	 * can wedge the remotely controlled LPASS BAM on resume.  DMA is
-	 * still torn down on ADSP SSR/PDR DOWN and driver remove.
+	 * Tear down BAM DMA before asking ADSP to power-collapse LPASS
+	 * SLIMbus so bam_free_chan() resets pipes while still clocked and
+	 * the next runtime_resume() reinitializes BAM pipes and RX buffers.
 	 */
+	qcom_slim_ngd_exit_dma(ctrl);
 	if (!ctrl->qmi.handle)
 		return 0;
 
@@ -1896,6 +1902,8 @@ static int __maybe_unused qcom_slim_ngd_runtime_suspend(struct device *dev)
 		dev_info(ctrl->dev, "slim resource not idle:%d\n", ret);
 	if (!ret || ret == -ETIMEDOUT)
 		ctrl->state = QCOM_SLIM_NGD_CTRL_ASLEEP;
+	else
+		qcom_slim_ngd_setup(ctrl);
 
 	return ret;
 }

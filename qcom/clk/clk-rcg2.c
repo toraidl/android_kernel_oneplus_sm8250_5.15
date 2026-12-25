@@ -73,7 +73,7 @@ static struct freq_tbl cxo_f = {
 	.n = 0,
 };
 
-static int clk_rcg2_is_enabled(struct clk_hw *hw)
+static int __clk_rcg2_is_enabled(struct clk_hw *hw)
 {
 	struct clk_rcg2 *rcg = to_clk_rcg2(hw);
 	u32 cmd;
@@ -84,6 +84,22 @@ static int clk_rcg2_is_enabled(struct clk_hw *hw)
 		return ret;
 
 	return (cmd & CMD_ROOT_OFF) == 0;
+}
+
+static int clk_rcg2_is_enabled(struct clk_hw *hw)
+{
+	struct clk_rcg2 *rcg = to_clk_rcg2(hw);
+	unsigned long flags;
+	int mmcx_tok, ret;
+
+	mmcx_tok = qcom_clk_mmcx_read_begin(rcg->clkr.dev, &flags);
+	if (mmcx_tok < 0)
+		return 0;
+
+	ret = __clk_rcg2_is_enabled(hw);
+	qcom_clk_mmcx_read_end(mmcx_tok, flags);
+
+	return ret;
 }
 
 static u8 clk_rcg2_get_parent(struct clk_hw *hw)
@@ -178,7 +194,7 @@ static int clk_rcg2_set_force_enable(struct clk_hw *hw)
 		return ret;
 
 	for (; count > 0; count--) {
-		if (clk_rcg2_is_enabled(hw))
+		if (__clk_rcg2_is_enabled(hw))
 			return ret;
 		/* Delay for 1usec and retry polling the status bit */
 		udelay(1);
@@ -649,6 +665,8 @@ static int clk_rcg2_get_duty_cycle(struct clk_hw *hw, struct clk_duty *duty)
 	struct clk_rcg2 *rcg = to_clk_rcg2(hw);
 	struct device *dev = rcg->clkr.dev;
 	bool rpm = dev && pm_runtime_enabled(dev);
+	unsigned long flags;
+	int mmcx_tok;
 	u32 notn_m, n, m, d, not2d, mask;
 
 	if (!rcg->mnd_width) {
@@ -668,9 +686,19 @@ static int clk_rcg2_get_duty_cycle(struct clk_hw *hw, struct clk_duty *duty)
 		}
 	}
 
+	mmcx_tok = qcom_clk_mmcx_read_begin(dev, &flags);
+	if (mmcx_tok < 0) {
+		if (rpm)
+			pm_runtime_put(dev);
+		duty->num = 1;
+		duty->den = 2;
+		return 0;
+	}
+
 	regmap_read(rcg->clkr.regmap, RCG_D_OFFSET(rcg), &not2d);
 	regmap_read(rcg->clkr.regmap, RCG_M_OFFSET(rcg), &m);
 	regmap_read(rcg->clkr.regmap, RCG_N_OFFSET(rcg), &notn_m);
+	qcom_clk_mmcx_read_end(mmcx_tok, flags);
 	if (rpm)
 		pm_runtime_put(dev);
 

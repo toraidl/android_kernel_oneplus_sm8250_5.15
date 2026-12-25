@@ -79,4 +79,6 @@ int clk_regulator_init(struct device *dev, const struct qcom_cc_desc *desc);
 void clk_regulator_deinit(const struct qcom_cc_desc *desc);
 int clk_vdd_proxy_vote(struct device *dev, const struct qcom_cc_desc *desc);
 int clk_vdd_proxy_unvote(struct device *dev, const struct qcom_cc_desc *desc);
+int qcom_clk_mmcx_read_begin(struct device *dev, unsigned long *flags);
+void qcom_clk_mmcx_read_end(int token, unsigned long flags);
 #endif

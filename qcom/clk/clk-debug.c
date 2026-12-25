@@ -790,13 +790,22 @@ void clk_debug_print_hw(struct clk_hw *hw, struct seq_file *f)
 	clock_debug_output(f, "%s\n", clk_hw_get_name(hw));
 
 	if (clk_is_regmap_clk(hw)) {
+		unsigned long flags;
+		int mmcx_tok;
+
 		rclk = to_clk_regmap(hw);
 
 		if (clk_runtime_get_regmap(rclk))
 			return;
 
-		if (rclk->ops && rclk->ops->list_registers)
-			rclk->ops->list_registers(f, hw);
+		mmcx_tok = qcom_clk_mmcx_read_begin(rclk->dev, &flags);
+		if (mmcx_tok >= 0) {
+			if (rclk->ops && rclk->ops->list_registers)
+				rclk->ops->list_registers(f, hw);
+			qcom_clk_mmcx_read_end(mmcx_tok, flags);
+		} else {
+			clock_debug_output(f, "%20s: MMCX OFF\n", "STATUS");
+		}
 
 		clk_runtime_put_regmap(rclk);
 	}

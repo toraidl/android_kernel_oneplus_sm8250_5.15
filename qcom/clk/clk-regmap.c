@@ -28,10 +28,16 @@ static DEFINE_SPINLOCK(clk_regmap_lock);
 int clk_is_enabled_regmap(struct clk_hw *hw)
 {
 	struct clk_regmap *rclk = to_clk_regmap(hw);
+	unsigned long flags;
 	unsigned int val;
-	int ret;
+	int ret, mmcx_tok;
+
+	mmcx_tok = qcom_clk_mmcx_read_begin(rclk->dev, &flags);
+	if (mmcx_tok < 0)
+		return 0;
 
 	ret = regmap_read(rclk->regmap, rclk->enable_reg, &val);
+	qcom_clk_mmcx_read_end(mmcx_tok, flags);
 	if (ret != 0)
 		return ret;
 

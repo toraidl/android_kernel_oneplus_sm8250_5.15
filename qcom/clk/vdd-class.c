@@ -3,12 +3,137 @@
 
 #include <linux/clk-provider.h>
 #include <linux/kernel.h>
+#include <linux/notifier.h>
 #include <linux/regulator/consumer.h>
 #include <linux/device.h>
+#include <linux/spinlock.h>
+#include <linux/string.h>
 
 #include "vdd-class.h"
 
 static DEFINE_MUTEX(vdd_lock);
+
+#define QCOM_CLK_MMCX_MAX_DEVS 8
+
+static DEFINE_SPINLOCK(mmcx_io_lock);
+static bool mmcx_rail_on = true;
+static u32 mmcx_nb_seq;
+static bool mmcx_nb_registered;
+static struct device *mmcx_devs[QCOM_CLK_MMCX_MAX_DEVS];
+static int num_mmcx_devs;
+
+static int qcom_clk_mmcx_notifier(struct notifier_block *nb,
+				  unsigned long event, void *data)
+{
+	unsigned long flags;
+
+	if (event & REGULATOR_EVENT_PRE_DISABLE) {
+		spin_lock_irqsave(&mmcx_io_lock, flags);
+		mmcx_rail_on = false;
+		mmcx_nb_seq++;
+		spin_unlock_irqrestore(&mmcx_io_lock, flags);
+	} else if (event & (REGULATOR_EVENT_ENABLE |
+			    REGULATOR_EVENT_ABORT_DISABLE)) {
+		spin_lock_irqsave(&mmcx_io_lock, flags);
+		mmcx_rail_on = true;
+		mmcx_nb_seq++;
+		spin_unlock_irqrestore(&mmcx_io_lock, flags);
+	}
+
+	return NOTIFY_OK;
+}
+
+static struct notifier_block mmcx_nb = {
+	.notifier_call = qcom_clk_mmcx_notifier,
+};
+
+static bool qcom_clk_dev_uses_mmcx(struct device *dev)
+{
+	int i, n;
+
+	if (!dev)
+		return false;
+
+	n = smp_load_acquire(&num_mmcx_devs);
+	for (i = 0; i < n; i++) {
+		if (mmcx_devs[i] == dev)
+			return true;
+	}
+
+	return false;
+}
+
+static void qcom_clk_mmcx_register(struct device *dev, struct regulator *reg)
+{
+	unsigned long flags;
+	bool need_nb = false;
+	int i, n;
+
+	if (!dev || !reg)
+		return;
+
+	spin_lock_irqsave(&mmcx_io_lock, flags);
+	n = num_mmcx_devs;
+	for (i = 0; i < n; i++) {
+		if (mmcx_devs[i] == dev)
+			break;
+	}
+	if (i == n && n < QCOM_CLK_MMCX_MAX_DEVS) {
+		mmcx_devs[n] = dev;
+		smp_store_release(&num_mmcx_devs, n + 1);
+	}
+	if (!mmcx_nb_registered) {
+		mmcx_nb_registered = true;
+		need_nb = true;
+	}
+	spin_unlock_irqrestore(&mmcx_io_lock, flags);
+
+	if (need_nb) {
+		int ret = regulator_register_notifier(reg, &mmcx_nb);
+		u32 seq;
+		int enabled;
+
+		if (ret) {
+			spin_lock_irqsave(&mmcx_io_lock, flags);
+			mmcx_nb_registered = false;
+			spin_unlock_irqrestore(&mmcx_io_lock, flags);
+			dev_warn(dev, "failed to register vdd_mm notifier: %d\n",
+				 ret);
+			return;
+		}
+
+		/*
+		 * Sync initial rail state without clobbering any notifier
+		 * transition observed after registration.
+		 */
+		seq = READ_ONCE(mmcx_nb_seq);
+		enabled = regulator_is_enabled(reg);
+		spin_lock_irqsave(&mmcx_io_lock, flags);
+		if (seq == mmcx_nb_seq && enabled >= 0)
+			mmcx_rail_on = (enabled > 0);
+		spin_unlock_irqrestore(&mmcx_io_lock, flags);
+	}
+}
+
+int qcom_clk_mmcx_read_begin(struct device *dev, unsigned long *flags)
+{
+	if (!qcom_clk_dev_uses_mmcx(dev))
+		return 0;
+
+	spin_lock_irqsave(&mmcx_io_lock, *flags);
+	if (!mmcx_rail_on) {
+		spin_unlock_irqrestore(&mmcx_io_lock, *flags);
+		return -EACCES;
+	}
+
+	return 1;
+}
+
+void qcom_clk_mmcx_read_end(int token, unsigned long flags)
+{
+	if (token > 0)
+		spin_unlock_irqrestore(&mmcx_io_lock, flags);
+}
 
 /*
  * Aggregate the vdd_class level votes and call regulator framework functions
@@ -279,6 +404,14 @@ int clk_regulator_init(struct device *dev, const struct qcom_cc_desc *desc)
 			}
 			vdd_class->regulator[cnt] = regulator;
 		}
+	}
+
+	for (i = 0; i < desc->num_clk_regulators; i++) {
+		vdd_class = desc->clk_regulators[i];
+		if (vdd_class && vdd_class->class_name &&
+		    !strcmp(vdd_class->class_name, "vdd_mm") &&
+		    vdd_class->num_regulators > 0 && vdd_class->regulator[0])
+			qcom_clk_mmcx_register(dev, vdd_class->regulator[0]);
 	}
 
 	return 0;

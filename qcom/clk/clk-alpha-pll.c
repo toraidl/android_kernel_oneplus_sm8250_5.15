@@ -510,11 +510,17 @@ static void clk_alpha_pll_hwfsm_disable(struct clk_hw *hw)
 
 static int pll_is_enabled(struct clk_hw *hw, u32 mask)
 {
-	int ret;
+	int ret, mmcx_tok;
 	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
+	unsigned long flags;
 	u32 val;
 
+	mmcx_tok = qcom_clk_mmcx_read_begin(pll->clkr.dev, &flags);
+	if (mmcx_tok < 0)
+		return 0;
+
 	ret = regmap_read(pll->clkr.regmap, PLL_MODE(pll), &val);
+	qcom_clk_mmcx_read_end(mmcx_tok, flags);
 	if (ret)
 		return ret;
 
@@ -1147,8 +1153,17 @@ static int trion_pll_is_enabled(struct clk_alpha_pll *pll,
 static int clk_trion_pll_is_enabled(struct clk_hw *hw)
 {
 	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
+	unsigned long flags;
+	int mmcx_tok, ret;
 
-	return trion_pll_is_enabled(pll, pll->clkr.regmap);
+	mmcx_tok = qcom_clk_mmcx_read_begin(pll->clkr.dev, &flags);
+	if (mmcx_tok < 0)
+		return 0;
+
+	ret = trion_pll_is_enabled(pll, pll->clkr.regmap);
+	qcom_clk_mmcx_read_end(mmcx_tok, flags);
+
+	return ret;
 }
 
 static int clk_trion_pll_enable(struct clk_hw *hw)
@@ -3924,8 +3939,17 @@ static int __zonda_pll_is_enabled(struct clk_alpha_pll *pll,
 static int clk_zonda_pll_is_enabled(struct clk_hw *hw)
 {
 	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
+	unsigned long flags;
+	int mmcx_tok, ret;
 
-	return __zonda_pll_is_enabled(pll, pll->clkr.regmap);
+	mmcx_tok = qcom_clk_mmcx_read_begin(pll->clkr.dev, &flags);
+	if (mmcx_tok < 0)
+		return 0;
+
+	ret = __zonda_pll_is_enabled(pll, pll->clkr.regmap);
+	qcom_clk_mmcx_read_end(mmcx_tok, flags);
+
+	return ret;
 }
 
 static int clk_zonda_evo_pll_enable(struct clk_hw *hw)

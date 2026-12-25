@@ -5,17 +5,39 @@
 #include <linux/of_irq.h>
 #include <linux/interrupt.h>
 #include <linux/irq.h>
+#include <linux/irqdesc.h>
+#include <linux/jiffies.h>
 #include <linux/pm.h>
 
 static bool clear_pending = true;
 module_param(clear_pending, bool, 0644);
 MODULE_PARM_DESC(clear_pending,
-	"Clear stale IRQCHIP_STATE_PENDING on BT HS-UART wakeup IRQ in suspend_late (default=1)");
+	"Clear stale IRQCHIP_STATE_PENDING on BT HS-UART wakeup IRQ when suppressing wake (default=1)");
 
-static bool disable_wake = true;
+static bool disable_wake;
 module_param(disable_wake, bool, 0644);
 MODULE_PARM_DESC(disable_wake,
-	"Suppress BT HS-UART IRQ wake before suspend_device_irqs() and restore in resume_early (default=1)");
+	"Unconditionally suppress BT HS-UART IRQ wake during s2idle (default=0)");
+
+static bool storm_guard = true;
+module_param(storm_guard, bool, 0644);
+MODULE_PARM_DESC(storm_guard,
+	"Suppress BT HS-UART IRQ wake temporarily only when an IRQ storm is detected (default=1)");
+
+static unsigned int storm_window_ms = 5000;
+module_param(storm_window_ms, uint, 0644);
+MODULE_PARM_DESC(storm_window_ms,
+	"Observation window in ms for BT HS-UART wakeup storm detection (default=5000)");
+
+static unsigned int storm_threshold = 4;
+module_param(storm_threshold, uint, 0644);
+MODULE_PARM_DESC(storm_threshold,
+	"BT HS-UART wakeup IRQ hits within storm_window_ms that trigger temporary suppression (default=4)");
+
+static unsigned int storm_cooldown_ms = 60000;
+module_param(storm_cooldown_ms, uint, 0644);
+MODULE_PARM_DESC(storm_cooldown_ms,
+	"Suppression cooldown duration in ms after a storm is detected (default=60000)");
 
 static int bt_irq = -1;
 module_param(bt_irq, int, 0444);
@@ -33,20 +55,94 @@ static unsigned long wake_skipped_cnt;
 module_param(wake_skipped_cnt, ulong, 0444);
 MODULE_PARM_DESC(wake_skipped_cnt, "Number of times suspend_late skipped wake disable (IRQ wake not armed)");
 
+static unsigned long storm_events_cnt;
+module_param(storm_events_cnt, ulong, 0444);
+MODULE_PARM_DESC(storm_events_cnt, "Number of BT HS-UART wakeup storms detected");
+
 static bool wake_suppressed;
+static bool irq_count_initialized;
+static unsigned long last_irq_count;
+static unsigned long burst_start_jiffies;
+static unsigned long burst_hits;
+static unsigned long cooldown_until_jiffies;
 static struct platform_device *g_pdev;
+
+static unsigned long read_bt_irq_count(int irq)
+{
+	struct irq_desc *desc = irq_to_desc(irq);
+	unsigned long total = 0;
+	int cpu;
+
+	if (!desc)
+		return 0;
+
+	for_each_possible_cpu(cpu)
+		total += irq_desc_kstat_cpu(desc, cpu);
+
+	return total;
+}
+
+static bool update_storm_state(void)
+{
+	unsigned long now = jiffies;
+	unsigned long cur_count = read_bt_irq_count(bt_irq);
+
+	if (!irq_count_initialized) {
+		last_irq_count = cur_count;
+		irq_count_initialized = true;
+		return false;
+	}
+
+	if (cur_count > last_irq_count) {
+		unsigned long delta = cur_count - last_irq_count;
+
+		if (!burst_hits ||
+		    time_after(now, burst_start_jiffies + msecs_to_jiffies(storm_window_ms))) {
+			burst_start_jiffies = now;
+			burst_hits = delta;
+		} else {
+			burst_hits += delta;
+		}
+
+		if (storm_guard && storm_threshold && burst_hits >= storm_threshold) {
+			cooldown_until_jiffies = now + msecs_to_jiffies(storm_cooldown_ms);
+			storm_events_cnt++;
+			burst_hits = 0;
+			pr_warn_ratelimited(
+				"sm8250_bt_wakeup_fix: IRQ %d storm detected, suppressing wake for %u ms\n",
+				bt_irq, storm_cooldown_ms);
+		}
+	}
+
+	last_irq_count = cur_count;
+
+	if (!storm_guard || !cooldown_until_jiffies)
+		return false;
+
+	if (time_before(now, cooldown_until_jiffies))
+		return true;
+
+	cooldown_until_jiffies = 0;
+	return false;
+}
 
 static int sm8250_bt_wakeup_suspend_late(struct device *dev)
 {
+	bool should_suppress;
+
 	if (bt_irq <= 0)
 		return 0;
 
 	suspend_cnt++;
+	should_suppress = update_storm_state() || disable_wake;
+
+	if (!should_suppress)
+		return 0;
 
 	if (clear_pending)
 		irq_set_irqchip_state(bt_irq, IRQCHIP_STATE_PENDING, false);
 
-	if (disable_wake && !wake_suppressed) {
+	if (!wake_suppressed) {
 		struct irq_data *d = irq_get_irq_data(bt_irq);
 
 		if (d && irqd_is_wakeup_set(d)) {
@@ -135,8 +231,8 @@ static int __init sm8250_bt_wakeup_fix_init(void)
 		return ret;
 	}
 
-	pr_info("sm8250_bt_wakeup_fix: active on IRQ %d (suspend_late, clear_pending=%d, disable_wake=%d)\n",
-		bt_irq, clear_pending, disable_wake);
+	pr_info("sm8250_bt_wakeup_fix: active on IRQ %d (suspend_late, clear_pending=%d, disable_wake=%d, storm_guard=%d)\n",
+		bt_irq, clear_pending, disable_wake, storm_guard);
 	return 0;
 }
 

@@ -1263,8 +1263,7 @@ static int qcom_slim_ngd_setup(struct qcom_slim_ngd_ctrl *ctrl)
 	u32 cfg = readl_relaxed(ctrl->ngd->base);
 	int ret;
 
-	if (ctrl->state == QCOM_SLIM_NGD_CTRL_DOWN ||
-		ctrl->state == QCOM_SLIM_NGD_CTRL_ASLEEP) {
+	if (!ctrl->dma_rx_channel || !ctrl->dma_tx_channel) {
 		ret = qcom_slim_ngd_init_dma(ctrl);
 		if (ret) {
 			qcom_slim_ngd_exit_dma(ctrl);
@@ -1498,7 +1497,7 @@ static int qcom_slim_ngd_qmi_new_server(struct qmi_handle *hdl,
 	qmi->svc_info.sq_node = service->node;
 	qmi->svc_info.sq_port = service->port;
 
-	complete(&ctrl->qmi_up);
+	complete_all(&ctrl->qmi_up);
 
 	return 0;
 }
@@ -1577,6 +1576,13 @@ static void qcom_slim_ngd_up_worker(struct work_struct *work)
 	struct qcom_slim_ngd_ctrl *ctrl;
 
 	ctrl = container_of(work, struct qcom_slim_ngd_ctrl, ngd_up_work);
+
+	mutex_lock(&ctrl->ssr_lock);
+	if (ctrl->qmi.handle && ctrl->state != QCOM_SLIM_NGD_CTRL_DOWN) {
+		mutex_unlock(&ctrl->ssr_lock);
+		return;
+	}
+	mutex_unlock(&ctrl->ssr_lock);
 
 	/* Make sure qmi service is up before continuing */
 	if (!wait_for_completion_interruptible_timeout(&ctrl->qmi_up,
@@ -1875,7 +1881,13 @@ static int __maybe_unused qcom_slim_ngd_runtime_suspend(struct device *dev)
 	struct qcom_slim_ngd_ctrl *ctrl = dev_get_drvdata(dev);
 	int ret = 0;
 
-	qcom_slim_ngd_exit_dma(ctrl);
+	/*
+	 * Keep BAM DMA channels and posted RX descriptors alive across
+	 * runtime autosuspend (matching QTI 4.19 ngd_slim_power_down).
+	 * Tearing down and resetting BAM pipes on every 100 ms idle cycle
+	 * can wedge the remotely controlled LPASS BAM on resume.  DMA is
+	 * still torn down on ADSP SSR/PDR DOWN and driver remove.
+	 */
 	if (!ctrl->qmi.handle)
 		return 0;
 

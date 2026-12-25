@@ -328,10 +328,12 @@ int clk_runtime_get_regmap(struct clk_regmap *rclk)
 {
 	int ret;
 
-	if (pm_runtime_enabled(rclk->dev)) {
+	if (rclk->dev && pm_runtime_enabled(rclk->dev)) {
 		ret = pm_runtime_get_sync(rclk->dev);
-		if (ret < 0)
+		if (ret < 0) {
+			pm_runtime_put_noidle(rclk->dev);
 			return ret;
+		}
 	}
 
 	return 0;
@@ -340,7 +342,7 @@ EXPORT_SYMBOL(clk_runtime_get_regmap);
 
 void clk_runtime_put_regmap(struct clk_regmap *rclk)
 {
-	if (pm_runtime_enabled(rclk->dev))
+	if (rclk->dev && pm_runtime_enabled(rclk->dev))
 		pm_runtime_put_sync(rclk->dev);
 }
 EXPORT_SYMBOL(clk_runtime_put_regmap);
@@ -349,12 +351,13 @@ void clk_restore_critical_clocks(struct device *dev)
 {
 	struct qcom_cc_desc *desc = dev_get_drvdata(dev);
 	struct regmap *regmap = dev_get_regmap(dev, NULL);
-	struct critical_clk_offset *cclks = desc->critical_clk_en;
+	struct critical_clk_offset *cclks;
 	int i;
 
-	if (!regmap)
+	if (!desc || !regmap || !desc->critical_clk_en)
 		return;
 
+	cclks = desc->critical_clk_en;
 	for (i = 0; i < desc->num_critical_clk; i++)
 		regmap_update_bits(regmap, cclks[i].offset, cclks[i].mask,
 					 cclks[i].mask);

@@ -2901,8 +2901,18 @@ static int clk_core_get_phase(struct clk_core *core)
 	if (!core->ops->get_phase)
 		return 0;
 
+	if (core->rpm_enabled) {
+		pm_runtime_get_noresume(core->dev);
+		if (!pm_runtime_active(core->dev)) {
+			pm_runtime_put_noidle(core->dev);
+			return core->phase;
+		}
+	}
+
 	/* Always try to update cached phase if possible */
 	ret = core->ops->get_phase(core->hw);
+	if (core->rpm_enabled)
+		pm_runtime_put(core->dev);
 	if (ret >= 0)
 		core->phase = ret;
 
@@ -2948,7 +2958,18 @@ static int clk_core_update_duty_cycle_nolock(struct clk_core *core)
 	if (!core->ops->get_duty_cycle)
 		return clk_core_update_duty_cycle_parent_nolock(core);
 
+	if (core->rpm_enabled) {
+		pm_runtime_get_noresume(core->dev);
+		if (!pm_runtime_active(core->dev)) {
+			pm_runtime_put_noidle(core->dev);
+			clk_core_reset_duty_cycle_nolock(core);
+			return 0;
+		}
+	}
+
 	ret = core->ops->get_duty_cycle(core->hw, duty);
+	if (core->rpm_enabled)
+		pm_runtime_put(core->dev);
 	if (ret)
 		goto reset;
 

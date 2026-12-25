@@ -16,6 +16,7 @@
 #include <linux/regmap.h>
 #include <linux/math64.h>
 #include <linux/minmax.h>
+#include <linux/pm_runtime.h>
 #include <linux/slab.h>
 
 #include <asm/div64.h>
@@ -646,6 +647,8 @@ static int clk_rcg2_set_floor_rate_and_parent(struct clk_hw *hw,
 static int clk_rcg2_get_duty_cycle(struct clk_hw *hw, struct clk_duty *duty)
 {
 	struct clk_rcg2 *rcg = to_clk_rcg2(hw);
+	struct device *dev = rcg->clkr.dev;
+	bool rpm = dev && pm_runtime_enabled(dev);
 	u32 notn_m, n, m, d, not2d, mask;
 
 	if (!rcg->mnd_width) {
@@ -655,9 +658,21 @@ static int clk_rcg2_get_duty_cycle(struct clk_hw *hw, struct clk_duty *duty)
 		return 0;
 	}
 
+	if (rpm) {
+		pm_runtime_get_noresume(dev);
+		if (!pm_runtime_active(dev)) {
+			pm_runtime_put_noidle(dev);
+			duty->num = 1;
+			duty->den = 2;
+			return 0;
+		}
+	}
+
 	regmap_read(rcg->clkr.regmap, RCG_D_OFFSET(rcg), &not2d);
 	regmap_read(rcg->clkr.regmap, RCG_M_OFFSET(rcg), &m);
 	regmap_read(rcg->clkr.regmap, RCG_N_OFFSET(rcg), &notn_m);
+	if (rpm)
+		pm_runtime_put(dev);
 
 	if (!not2d && !m && !notn_m) {
 		/* 50 % duty-cycle always */

@@ -685,30 +685,46 @@
 	thermal_zones: thermal-zones {
 	};
 
+	slimbam: dma-controller@3a84000 {
+		compatible = "qcom,bam-v1.7.0";
+		reg = <0x3a84000 0x2c000>;
+		interrupts = <GIC_SPI 164 IRQ_TYPE_LEVEL_HIGH>;
+		#dma-cells = <1>;
+		qcom,controlled-remotely;
+		num-channels = <31>;
+		qcom,ee = <1>;
+		qcom,num-ees = <4>;
+		iommus = <&apps_smmu 0x1826 0x0>;
+		status = "ok";
+	};
+
 	slim_aud: slim@3ac0000 {
-		cell-index = <1>;
-		compatible = "qcom,slim-ngd";
-		reg = <0x3ac0000 0x2c000>,
-			<0x3a84000 0x2c000>;
-		reg-names = "slimbus_physical", "slimbus_bam_physical";
-		interrupts = <GIC_SPI 163 IRQ_TYPE_LEVEL_HIGH>,
-			     <GIC_SPI 164 IRQ_TYPE_LEVEL_HIGH>;
-		interrupt-names = "slimbus_irq", "slimbus_bam_irq";
-		qcom,apps-ch-pipes = <0x700000>;
-		qcom,ea-pc = <0x2d0>;
-		iommus = <&apps_smmu 0x1826 0x0>,
-			 <&apps_smmu 0x182f 0x0>,
-			 <&apps_smmu 0x1830 0x1>;
-		qcom,iommu-dma-addr-pool = <0x40000000 0xc0000000>;
-		qcom,iommu-dma = "atomic";
+		compatible = "qcom,slim-ngd-v2.1.0";
+		reg = <0x3ac0000 0x2c000>;
+		interrupts = <GIC_SPI 163 IRQ_TYPE_LEVEL_HIGH>;
+		dmas = <&slimbam 3>, <&slimbam 4>;
+		dma-names = "rx", "tx";
+		iommus = <&apps_smmu 0x1826 0x0>;
+		#address-cells = <1>;
+		#size-cells = <0>;
 		status = "ok";
 
-		/* Slimbus Slave DT for QCA6390 */
-		btfmslim_codec: qca6390 {
-			compatible = "qcom,btfmslim_slave";
-			elemental-addr = [00 01 20 02 17 02];
-			qcom,btfm-slim-ifd = "btfmslim_slave_ifd";
-			qcom,btfm-slim-ifd-elemental-addr = [00 00 20 02 17 02];
+		ngd@1 {
+			reg = <1>;
+			#address-cells = <2>;
+			#size-cells = <0>;
+
+			/* Slimbus Slave DT for QCA6390 (Hastings) */
+			btfmslim_ifd: ifd@0,0 {
+				compatible = "slim217,220";
+				reg = <0 0>;
+			};
+
+			btfmslim_codec: qca6390@1,0 {
+				compatible = "slim217,220";
+				reg = <1 0>;
+				slim-ifc-dev = <&btfmslim_ifd>;
+			};
 		};
 	};
 

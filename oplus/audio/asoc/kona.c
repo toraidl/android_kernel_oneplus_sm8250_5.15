@@ -8431,6 +8431,29 @@ static bool kona_is_mic_bias_supply(const char *name)
 		kona_is_numbered_widget(name, "VA MIC BIAS", '1', '4');
 }
 
+static const char *kona_find_va_dmic_sink(struct snd_soc_card *card,
+					  const char *mic_name,
+					  const char *bias_name)
+{
+	size_t prefix_len = strlen("Digital Mic");
+	char target[16];
+	int i;
+
+	if (!kona_is_numbered_widget(mic_name, "Digital Mic", '0', '7') ||
+	    !kona_is_numbered_widget(bias_name, "VA MIC BIAS", '1', '4'))
+		return NULL;
+
+	scnprintf(target, sizeof(target), "VA DMIC%c", mic_name[prefix_len]);
+	for (i = 0; i < card->num_of_dapm_routes; i++) {
+		const struct snd_soc_dapm_route *r = &card->of_dapm_routes[i];
+
+		if (!r->control && r->sink && r->source &&
+		    !strcmp(r->sink, target) && !strcmp(r->source, bias_name))
+			return r->sink;
+	}
+	return NULL;
+}
+
 static int kona_filter_wsa_routes(struct snd_soc_card *card)
 {
 	const struct snd_soc_dapm_route *route;
@@ -8455,31 +8478,36 @@ static int kona_filter_wsa_routes(struct snd_soc_card *card)
 
 		routes[count] = *route;
 		/*
-		 * The DT expresses direct mic-to-mic-bias routes backwards.
-		 * DAPM requires supply widgets to be the source and microphone
-		 * endpoints to be the sink; the reverse direction is rejected
-		 * with -EINVAL by snd_soc_dapm_add_path().
+		 * The stock 4.19 DT expresses mic-to-mic-bias routes backwards
+		 * (e.g. "MIC BIASx", "Digital MicN" or grouped
+		 * "VA MIC BIASx", "Digital MicN" followed by
+		 * "VA DMICN", "VA MIC BIASx").
+		 * 5.15 DAPM rejects supply widgets as sinks with -EINVAL, and
+		 * ADC widgets need a real MIC source (not only a SUPPLY) so
+		 * DAPM powers the path and triggers msm_dmic_event().
+		 * Rebind the mic endpoint directly to its ADC sink while
+		 * keeping the supply-to-ADC edge intact.
 		 */
 		if (!route->control && kona_is_mic_endpoint(route->source) &&
 		    kona_is_mic_bias_supply(route->sink)) {
-			/*
-			 * The stock DT has two adjacent edges:
-			 *   MIC BIASx -> TX DMICx
-			 *   Digital Micx -> MIC BIASx
-			 * Reversing only the second one leaves Digital Micx
-			 * as a dead-end sibling of TX DMICx, so msm_dmic_event()
-			 * never runs and the LPI DMIC pins stay unclaimed.
-			 * Rewire the previous edge to keep the 5.15 chain:
-			 *   MIC BIASx -> Digital Micx -> TX DMICx
-			 */
-			if (count > 0 && !routes[count - 1].control &&
-			    !strcmp(routes[count - 1].source, route->sink))
-				routes[count - 1].source = route->source;
-			routes[count].source = route->sink;
-			routes[count].sink = route->source;
+			const char *va_sink = kona_find_va_dmic_sink(card,
+								     route->source,
+								     route->sink);
+
+			if (va_sink) {
+				routes[count].sink = va_sink;
+			} else if (count > 0 && !routes[count - 1].control &&
+				   !strcmp(routes[count - 1].source, route->sink) &&
+				   !kona_is_mic_endpoint(routes[count - 1].sink) &&
+				   !kona_is_mic_bias_supply(routes[count - 1].sink)) {
+				routes[count].sink = routes[count - 1].sink;
+			} else {
+				routes[count].source = route->sink;
+				routes[count].sink = route->source;
+			}
 			mic_bias_fixed++;
 			dev_info(card->dev,
-				 "kona_asoc: phase_kona_dapm_route_fix index=%d old_source=%s old_sink=%s source=%s sink=%s action=reverse_supply_rewire rc=0\n",
+				 "kona_asoc: phase_kona_dapm_route_fix index=%d old_source=%s old_sink=%s source=%s sink=%s action=rebind_mic_to_adc rc=0\n",
 				 i, route->source, route->sink,
 				 routes[count].source, routes[count].sink);
 		}

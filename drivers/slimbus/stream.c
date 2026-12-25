@@ -204,7 +204,7 @@ int slim_stream_prepare(struct slim_stream_runtime *rt,
 {
 	struct slim_controller *ctrl = rt->dev->ctrl;
 	struct slim_port *port;
-	int num_ports, i, port_id;
+	int num_ports, i, j, port_id, ret;
 
 	if (rt->ports) {
 		dev_err(&rt->dev->dev, "Stream already Prepared\n");
@@ -252,7 +252,15 @@ int slim_stream_prepare(struct slim_stream_runtime *rt,
 		else
 			port->direction = SLIM_PORT_SOURCE;
 
-		slim_connect_port_channel(rt, port);
+		ret = slim_connect_port_channel(rt, port);
+		if (ret) {
+			for (j = 0; j < i; j++)
+				slim_disconnect_port(rt, &rt->ports[j]);
+			kfree(rt->ports);
+			rt->ports = NULL;
+			rt->num_ports = 0;
+			return ret;
+		}
 		i++;
 	}
 
@@ -411,6 +419,11 @@ int slim_stream_disable(struct slim_stream_runtime *stream)
 		return -EINVAL;
 
 	if (ctrl->disable_stream) {
+		if (stream->prot == SLIM_PROTO_PUSH) {
+			for (i = 0; i < stream->num_ports; i++)
+				slim_disconnect_port(stream, &stream->ports[i]);
+		}
+
 		ret = ctrl->disable_stream(stream);
 		if (ret)
 			return ret;
@@ -449,8 +462,10 @@ int slim_stream_unprepare(struct slim_stream_runtime *stream)
 {
 	int i;
 
-	for (i = 0; i < stream->num_ports; i++)
-		slim_disconnect_port(stream, &stream->ports[i]);
+	for (i = 0; i < stream->num_ports; i++) {
+		if (stream->ports[i].state != SLIM_PORT_DISCONNECTED)
+			slim_disconnect_port(stream, &stream->ports[i]);
+	}
 
 	kfree(stream->ports);
 	stream->ports = NULL;

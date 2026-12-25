@@ -704,8 +704,11 @@ static int qcom_slim_ngd_init_rx_msgq(struct qcom_slim_ngd_ctrl *ctrl)
 
 rx_post_err:
 	dma_free_coherent(dev, size, ctrl->rx_base, ctrl->rx_phys_base);
+	ctrl->rx_base = NULL;
+	ctrl->rx_phys_base = 0;
 rel_rx:
 	dma_release_channel(ctrl->dma_rx_channel);
+	ctrl->dma_rx_channel = NULL;
 	return ret;
 }
 
@@ -740,6 +743,7 @@ static int qcom_slim_ngd_init_tx_msgq(struct qcom_slim_ngd_ctrl *ctrl)
 	return 0;
 rel_tx:
 	dma_release_channel(ctrl->dma_tx_channel);
+	ctrl->dma_tx_channel = NULL;
 	return ret;
 }
 
@@ -811,6 +815,9 @@ static int qcom_slim_ngd_xfer_msg(struct slim_controller *sctrl,
 		dev_err(ctrl->dev, "msg exceeds HW limit\n");
 		return -EINVAL;
 	}
+
+	if (!ctrl->dma_tx_channel || !ctrl->tx_base)
+		return -ENODEV;
 
 	pbuf = qcom_slim_ngd_tx_msg_get(ctrl, txn->rl, &tx_sent);
 	if (!pbuf) {
@@ -985,6 +992,24 @@ static int qcom_slim_calc_coef(struct slim_stream_runtime *rt, int *exp)
 	return coef;
 }
 
+static u8 qcom_slim_ngd_to_qti_prot(enum slim_transport_protocol prot)
+{
+	/*
+	 * QTI ADSP NGD SLIM_USR_MC_DEF_ACT_CHAN uses QTI enum values
+	 * (HARD_ISO=0, AUTO_ISO=1, PUSH=2, PULL=3) rather than MIPI Table 47.
+	 */
+	switch (prot) {
+	case SLIM_PROTO_ISO:
+		return 0;
+	case SLIM_PROTO_PUSH:
+		return 2;
+	case SLIM_PROTO_PULL:
+		return 3;
+	default:
+		return (u8)prot;
+	}
+}
+
 static int qcom_slim_ngd_enable_stream(struct slim_stream_runtime *rt)
 {
 	struct slim_device *sdev = rt->dev;
@@ -1009,8 +1034,11 @@ static int qcom_slim_ngd_enable_stream(struct slim_stream_runtime *rt)
 
 		if (txn.msg->num_bytes == 0) {
 			int exp = 0, coef = 0;
+			u8 qti_prot = qcom_slim_ngd_to_qti_prot(rt->prot);
 
-			wbuf[txn.msg->num_bytes++] = sdev->laddr;
+			wbuf[txn.msg->num_bytes++] =
+				(u8)((port->ch.data_fmt << 5) |
+				     (sdev->laddr & 0x1f));
 			wbuf[txn.msg->num_bytes] = rt->bps >> 2 |
 						   (port->ch.aux_fmt << 6);
 
@@ -1027,7 +1055,7 @@ static int qcom_slim_ngd_enable_stream(struct slim_stream_runtime *rt)
 				wbuf[txn.msg->num_bytes] |= BIT(5);
 
 			txn.msg->num_bytes++;
-			wbuf[txn.msg->num_bytes++] = exp << 4 | rt->prot;
+			wbuf[txn.msg->num_bytes++] = (u8)((exp << 4) | qti_prot);
 
 			if (rt->prot == SLIM_PROTO_ISO)
 				wbuf[txn.msg->num_bytes++] =
@@ -1204,9 +1232,25 @@ static int qcom_slim_ngd_exit_dma(struct qcom_slim_ngd_ctrl *ctrl)
 		dma_release_channel(ctrl->dma_rx_channel);
 	}
 
+	if (ctrl->rx_base) {
+		dma_free_coherent(ctrl->dev,
+				  QCOM_SLIM_NGD_DESC_NUM * SLIM_MSGQ_BUF_LEN,
+				  ctrl->rx_base, ctrl->rx_phys_base);
+		ctrl->rx_base = NULL;
+		ctrl->rx_phys_base = 0;
+	}
+
 	if (ctrl->dma_tx_channel) {
 		dmaengine_terminate_sync(ctrl->dma_tx_channel);
 		dma_release_channel(ctrl->dma_tx_channel);
+	}
+
+	if (ctrl->tx_base) {
+		dma_free_coherent(ctrl->dev,
+				  (QCOM_SLIM_NGD_DESC_NUM + 1) * SLIM_MSGQ_BUF_LEN,
+				  ctrl->tx_base, ctrl->tx_phys_base);
+		ctrl->tx_base = NULL;
+		ctrl->tx_phys_base = 0;
 	}
 
 	ctrl->dma_tx_channel = ctrl->dma_rx_channel = NULL;
@@ -1214,13 +1258,19 @@ static int qcom_slim_ngd_exit_dma(struct qcom_slim_ngd_ctrl *ctrl)
 	return 0;
 }
 
-static void qcom_slim_ngd_setup(struct qcom_slim_ngd_ctrl *ctrl)
+static int qcom_slim_ngd_setup(struct qcom_slim_ngd_ctrl *ctrl)
 {
 	u32 cfg = readl_relaxed(ctrl->ngd->base);
+	int ret;
 
 	if (ctrl->state == QCOM_SLIM_NGD_CTRL_DOWN ||
-		ctrl->state == QCOM_SLIM_NGD_CTRL_ASLEEP)
-		qcom_slim_ngd_init_dma(ctrl);
+		ctrl->state == QCOM_SLIM_NGD_CTRL_ASLEEP) {
+		ret = qcom_slim_ngd_init_dma(ctrl);
+		if (ret) {
+			qcom_slim_ngd_exit_dma(ctrl);
+			return ret;
+		}
+	}
 
 	/* By default enable message queues */
 	cfg |= NGD_CFG_RX_MSGQ_EN;
@@ -1231,6 +1281,7 @@ static void qcom_slim_ngd_setup(struct qcom_slim_ngd_ctrl *ctrl)
 		cfg |= NGD_CFG_ENABLE;
 
 	writel_relaxed(cfg, ctrl->ngd->base);
+	return 0;
 }
 
 static int qcom_slim_ngd_power_up(struct qcom_slim_ngd_ctrl *ctrl)
@@ -1270,8 +1321,7 @@ static int qcom_slim_ngd_power_up(struct qcom_slim_ngd_ctrl *ctrl)
 			dev_info(ctrl->dev, "Subsys restart: ADSP active framer\n");
 			return 0;
 		}
-		qcom_slim_ngd_setup(ctrl);
-		return 0;
+		return qcom_slim_ngd_setup(ctrl);
 	}
 
 	reinit_completion(&ctrl->reconf);
@@ -1281,7 +1331,9 @@ static int qcom_slim_ngd_power_up(struct qcom_slim_ngd_ctrl *ctrl)
 
 	writel_relaxed(rx_msgq|SLIM_RX_MSGQ_TIMEOUT_VAL,
 				ngd->base + NGD_RX_MSGQ_CFG);
-	qcom_slim_ngd_setup(ctrl);
+	ret = qcom_slim_ngd_setup(ctrl);
+	if (ret)
+		return ret;
 
 	timeout = wait_for_completion_timeout(&ctrl->reconf, HZ);
 	if (!timeout) {
@@ -1386,7 +1438,7 @@ static int qcom_slim_ngd_runtime_resume(struct device *dev)
 		ctrl->state = QCOM_SLIM_NGD_CTRL_AWAKE;
 	}
 
-	return 0;
+	return ret;
 }
 
 static int qcom_slim_ngd_enable(struct qcom_slim_ngd_ctrl *ctrl, bool enable)
@@ -1394,28 +1446,40 @@ static int qcom_slim_ngd_enable(struct qcom_slim_ngd_ctrl *ctrl, bool enable)
 	if (enable) {
 		int ret;
 
-		if (ctrl->qmi.handle)
+		if (ctrl->qmi.handle && ctrl->state != QCOM_SLIM_NGD_CTRL_DOWN)
 			return 0;
 
-		ret = qcom_slim_qmi_init(ctrl, false);
-		if (ret) {
-			dev_err(ctrl->dev, "qmi init fail, ret:%d, state:%d\n",
-				ret, ctrl->state);
-			return ret;
+		if (!ctrl->qmi.handle) {
+			ret = qcom_slim_qmi_init(ctrl, false);
+			if (ret) {
+				dev_err(ctrl->dev,
+					"qmi init fail, ret:%d, state:%d\n",
+					ret, ctrl->state);
+				return ret;
+			}
 		}
 		/* controller state should be in sync with framework state */
 		complete(&ctrl->qmi.qmi_comp);
 		if (!pm_runtime_enabled(ctrl->ctrl.dev) ||
 			 !pm_runtime_suspended(ctrl->ctrl.dev))
-			qcom_slim_ngd_runtime_resume(ctrl->ctrl.dev);
+			ret = qcom_slim_ngd_runtime_resume(ctrl->ctrl.dev);
 		else
-			pm_runtime_resume(ctrl->ctrl.dev);
+			ret = pm_runtime_resume(ctrl->ctrl.dev);
+
+		if (ret) {
+			dev_err(ctrl->dev, "SLIM NGD resume failed:%d\n", ret);
+			reinit_completion(&ctrl->qmi.qmi_comp);
+			qcom_slim_ngd_exit_dma(ctrl);
+			qcom_slim_qmi_exit(ctrl);
+			return ret;
+		}
 
 		pm_runtime_mark_last_busy(ctrl->ctrl.dev);
 		pm_runtime_put(ctrl->ctrl.dev);
 
 		dev_info(ctrl->dev, "SLIM NGD enabled\n");
 	} else {
+		reinit_completion(&ctrl->qmi.qmi_comp);
 		qcom_slim_qmi_exit(ctrl);
 	}
 

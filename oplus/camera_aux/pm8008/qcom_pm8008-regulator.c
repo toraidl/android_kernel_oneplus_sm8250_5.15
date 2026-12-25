@@ -723,6 +723,14 @@ static int pm8008_register_ldo(struct pm8008_regulator *pm8008_reg,
 	}
 
 	rc = of_property_read_u32(reg_node, "reg", &base);
+	if (rc == -EOVERFLOW) {
+		u16 base16 = 0;
+
+		/* Legacy 4.19 DTBO overlays encode PM8008 LDO reg as 16-bit. */
+		rc = of_property_read_u16(reg_node, "reg", &base16);
+		if (!rc)
+			base = base16;
+	}
 	if (rc < 0) {
 		pr_err("%s: failed to get regulator base rc=%d\n", name, rc);
 		return rc;

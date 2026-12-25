@@ -71,7 +71,7 @@ class SchedPostBootTests(unittest.TestCase):
         self.assertIn("write /dev/cpuctl/foreground/cpu.shares 4096", joined)
         self.assertIn("write /dev/cpuctl/background/cpu.shares 512", joined)
         self.assertIn("write /sys/class/kgsl/kgsl-3d0/devfreq/mod_percent 200", joined)
-        self.assertIn('write /proc/oplus_mem/swappiness_para "vm_swappiness=60"', joined)
+        self.assertNotIn("/proc/oplus_mem/swappiness_para", joined)
         self.assertIn("stop vl53l1_daemon_main", joined)
         self.assertIn("stop feature_enabler_client", joined)
         self.assertIn("stop vendor.ss_ramdump", joined)

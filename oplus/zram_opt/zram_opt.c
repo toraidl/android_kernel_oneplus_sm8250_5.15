@@ -30,8 +30,8 @@
 static struct config_oplus_bsp_zram_opt *config;
 #endif /* CONFIG_OPLUS_FEATURE_MM_OSVELTE */
 
-static int g_direct_swappiness = 60;
-static int g_swappiness = 160;
+static int g_direct_swappiness = 20;
+static int g_swappiness = 60;
 
 #ifdef CONFIG_DYNAMIC_TUNING_SWAPPINESS
 static int threshold1_vm_swappiness;
@@ -49,7 +49,8 @@ static int oplus_extra_free_kbytes = 0;
 #endif
 
 #define PARA_BUF_LEN 256
-static int g_hybridswapd_swappiness = 200;
+static int g_hybridswapd_swappiness = 100;
+static bool g_swappiness_locked = true;
 static struct proc_dir_entry *para_entry;
 
 static unsigned long g_allocstall_ux = 0;
@@ -369,18 +370,26 @@ static ssize_t swappiness_para_write(struct file *file,
 		return -EINVAL;
 	}
 
+	if (!debug_get_val(str, "lock=", &val)) {
+		WRITE_ONCE(g_swappiness_locked, !!val);
+		return len;
+	}
+
 	if (!debug_get_val(str, "vm_swappiness=", &val)) {
-		g_swappiness = val;
+		if (!READ_ONCE(g_swappiness_locked))
+			g_swappiness = val;
 		return len;
 	}
 
 	if (!debug_get_val(str, "direct_swappiness=", &val)) {
-		g_direct_swappiness = val;
+		if (!READ_ONCE(g_swappiness_locked))
+			g_direct_swappiness = val;
 		return len;
 	}
 
 	if (!debug_get_val(str, "swapd_swappiness=", &val)) {
-		g_hybridswapd_swappiness = val;
+		if (!READ_ONCE(g_swappiness_locked))
+			g_hybridswapd_swappiness = val;
 		return len;
 	}
 
@@ -398,6 +407,9 @@ static ssize_t swappiness_para_read(struct file *file,
 			"direct_swappiness: %d\n", g_direct_swappiness);
 	len += snprintf(kbuf + len, PARA_BUF_LEN - len,
 			"swapd_swappiness: %d\n", g_hybridswapd_swappiness);
+	len += snprintf(kbuf + len, PARA_BUF_LEN - len,
+			"swappiness_locked: %d\n",
+			READ_ONCE(g_swappiness_locked) ? 1 : 0);
 #ifdef CONFIG_DYNAMIC_TUNING_SWAPPINESS
 	len += snprintf(kbuf + len, PARA_BUF_LEN - len,
 			"kswapd_swappiness: %d\n",
@@ -623,6 +635,7 @@ module_param_named(vm_swappiness, g_swappiness, int, S_IRUGO | S_IWUSR);
 module_param_named(direct_vm_swappiness, g_direct_swappiness, int, S_IRUGO | S_IWUSR);
 
 module_param_named(hybridswapd_swappiness, g_hybridswapd_swappiness, int, S_IRUGO | S_IWUSR);
+module_param_named(swappiness_locked, g_swappiness_locked, bool, S_IRUGO | S_IWUSR);
 module_param_named(allocstall_ux, g_allocstall_ux, ulong, S_IRUGO | S_IWUSR);
 #ifdef CONFIG_DYNAMIC_TUNING_SWAPPINESS
 module_param_named(vm_swappiness_threshold1, threshold1_vm_swappiness, int, S_IRUGO | S_IWUSR);

@@ -386,7 +386,7 @@ void oplus_panel_switch_vid_mode(struct dsi_display *display, struct dsi_display
 	}
 
 	if (!panel->oplus_priv.vid_timming_switch_enabled) {
-		LCD_ERR("oplus_panel_switch_vid_mode not support\n");
+		LCD_DEBUG("oplus_panel_switch_vid_mode not support\n");
 		return;
 	}
 

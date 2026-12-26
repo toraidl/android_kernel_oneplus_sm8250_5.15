@@ -583,8 +583,13 @@ int msm_comm_ctrl_init(struct msm_vidc_inst *inst,
 	for (; idx < (int) num_ctrls; idx++) {
 		struct v4l2_ctrl *ctrl = NULL;
 
-		if (IS_PRIV_CTRL(drv_ctrls[idx].id)) {
-			/*add private control*/
+		/*
+		 * Venus extends the standard bitrate menu through CQ at index 5.
+		 * The core's standard menu ends at index 2, so validating a
+		 * vendor value against it would dereference NULL or read past it.
+		 */
+		if (IS_PRIV_CTRL(drv_ctrls[idx].id) ||
+		    drv_ctrls[idx].id == V4L2_CID_MPEG_VIDEO_BITRATE_MODE) {
 			ctrl_cfg.def = drv_ctrls[idx].default_value;
 			ctrl_cfg.flags = 0;
 			ctrl_cfg.id = drv_ctrls[idx].id;

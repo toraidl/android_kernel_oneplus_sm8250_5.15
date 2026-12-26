@@ -8,6 +8,7 @@
 
 #include <linux/export.h>
 #include <linux/kobject.h>
+#include <linux/moduleparam.h>
 #include <linux/string.h>
 #include <linux/pm-trace.h>
 #include <linux/workqueue.h>
@@ -198,6 +199,8 @@ power_attr(mem_sleep);
  * store() accepts 0 or 1.  0 disables ksys_sync_helper() and 1 enables it.
  */
 bool sync_on_suspend_enabled = !IS_ENABLED(CONFIG_SUSPEND_SKIP_SYNC);
+static bool sync_on_suspend_locked = IS_ENABLED(CONFIG_SUSPEND_SKIP_SYNC);
+core_param(sync_on_suspend_locked, sync_on_suspend_locked, bool, 0644);
 
 static ssize_t sync_on_suspend_show(struct kobject *kobj,
 				   struct kobj_attribute *attr, char *buf)
@@ -216,6 +219,9 @@ static ssize_t sync_on_suspend_store(struct kobject *kobj,
 
 	if (val > 1)
 		return -EINVAL;
+
+	if (READ_ONCE(sync_on_suspend_locked))
+		return n;
 
 	sync_on_suspend_enabled = !!val;
 	return n;

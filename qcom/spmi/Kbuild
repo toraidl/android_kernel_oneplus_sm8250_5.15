@@ -25,6 +25,7 @@ ccflags-y += -I$(QCOM_SRC) \
 	-DCONFIG_INPUT_QPNP_POWER_ON_MODULE=1
 CFLAGS_regmap-spmi.o := -I$(srctree)/drivers/base/regmap
 CFLAGS_qti-regmap-debugfs.o := -I$(srctree)/drivers/base/regmap
+CFLAGS_qcom-spmi-temp-alarm.o := -I$(srctree)/drivers/thermal
 
 obj-$(QCOM_OBJ) += spmi-pmic-arb.o
 obj-$(QCOM_OBJ) += regmap-spmi.o
@@ -32,6 +33,8 @@ obj-$(QCOM_OBJ) += qti-regmap-debugfs.o
 obj-$(QCOM_OBJ) += qcom-spmi-pmic.o
 obj-$(QCOM_OBJ) += qcom-vadc-common.o
 obj-$(QCOM_OBJ) += qcom-spmi-adc5.o
+obj-$(QCOM_OBJ) += qcom-spmi-temp-alarm.o
+obj-$(QCOM_OBJ) += qcom-spmi-adc-tm5.o
 obj-$(QCOM_OBJ) += rtc-pm8xxx.o
 obj-$(QCOM_OBJ) += refgen.o
 obj-$(QCOM_OBJ) += rpmh-regulator.o

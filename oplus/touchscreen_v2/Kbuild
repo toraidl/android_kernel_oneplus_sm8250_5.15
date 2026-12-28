@@ -24,6 +24,7 @@ oplus_bsp_tp_comon-y := \
 	touchpanel_prevention/touchpanel_prevention.o \
 	touchpanel_common_driver.o \
 	touchpanel_proc.o \
+	tp_game_qos.o \
 	tp_ioctl.o \
 	message_list.o \
 	touch_pen/touch_pen_core.o \

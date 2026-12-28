@@ -1767,6 +1767,8 @@ static irqreturn_t tp_irq_thread_fn(int irq, void *dev_id)
 		__pm_stay_awake(ts->ws);
 	}
 
+	tp_game_qos_boost(ts);
+
 	/*for qaulcomn to stop cpu go to C4 idle state*/
 #ifdef CONFIG_TOUCHIRQ_UPDATE_QOS
 
@@ -4515,6 +4517,8 @@ int register_common_touch_device(struct touchpanel_data *pdata)
 	}
 
 
+	tp_game_qos_init(ts);
+
 	mutex_lock(&tp_core_lock);
 	g_tp[ts->tp_index] = ts;
 	mutex_unlock(&tp_core_lock);
@@ -4618,6 +4622,7 @@ void unregister_common_touch_device(struct touchpanel_data *pdata)
 	/*step2 :free proc node*/
 	remove_touchpanel_proc(ts);
 	uninit_touch_misc_device(ts);
+	tp_game_qos_deinit(ts);
 
 	/*step3 :free the hw resource*/
 	pdata->ts_ops->power_control(ts->chip_data, false);
@@ -4825,6 +4830,7 @@ static void tp_suspend_direct(struct touchpanel_data *ts)
 	if (!ts->is_suspended) {
 		WRITE_ONCE(ts->is_suspended, 1);
 		ts->suspend_state = TP_SUSPEND_COMPLETE;
+		tp_game_qos_release(ts);
 
 	} else {
 		TP_INFO(ts->tp_index, "%s: do not suspend twice.\n", __func__);
@@ -5565,6 +5571,8 @@ void tp_shutdown(struct touchpanel_data *ts)
 	}
 #endif
 	/*step0 :close esd*/
+	WRITE_ONCE(ts->is_suspended, 1);
+	tp_game_qos_release(ts);
 	if (ts->esd_handle_support) {
 		esd_handle_switch(&ts->esd_info, false);
 	}

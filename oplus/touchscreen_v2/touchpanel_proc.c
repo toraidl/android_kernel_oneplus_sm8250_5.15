@@ -18,6 +18,7 @@
 #include <linux/regulator/consumer.h>
 
 #include "touchpanel_common.h"
+#include "touchpanel_proc.h"
 #include "touchpanel_prevention/touchpanel_prevention.h"
 #include "touchpanel_autotest/touchpanel_autotest.h"
 #include "touch_comon_api/touch_comon_api.h"
@@ -842,13 +843,17 @@ static ssize_t proc_game_switch_write(struct file *file,
 		return count;
 	}
 
-	ts->noise_level = value;
+	WRITE_ONCE(ts->noise_level, value);
 	touch_misc_state_change(ts, IOC_STATE_GAME, value);
 	if (ts->health_monitor_support) {
 		ts->monitor_data.in_game_mode = value;
 	}
 
 	TP_INFO(ts->tp_index, "%s: game_switch value=0x%x\n", __func__, value);
+
+	if (value <= 0) {
+		tp_game_qos_release(ts);
+	}
 
 	if (!ts->is_suspended) {
 		mutex_lock(&ts->mutex);

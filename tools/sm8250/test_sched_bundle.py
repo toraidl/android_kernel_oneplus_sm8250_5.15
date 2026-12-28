@@ -94,8 +94,52 @@ class SchedulerBundleTest(unittest.TestCase):
             _inspect_boot_image(boot_path, "noksu", allow_zero_boot_ko=False)
         info, elfs, warns = _inspect_boot_image(boot_path, "noksu", allow_zero_boot_ko=True)
         self.assertEqual(info["ramdisk_modules_dir"], "")
+        self.assertEqual(info["vendor_dlkm_fstab"], False)
         self.assertEqual(elfs, {})
         self.assertEqual(warns, [])
+
+        # Also verify detection of a valid first-stage /vendor_dlkm fstab entry.
+        fstab_txt = (
+            "vendor /vendor erofs ro wait,slotselect,logical,first_stage_mount\n"
+            "vendor_dlkm /vendor_dlkm ext4 noatime,ro,errors=panic wait,logical,first_stage_mount,slotselect\n"
+            "odm /odm erofs ro wait,slotselect,logical,first_stage_mount\n"
+        ).encode("utf-8")
+        fstab_entry = (b"fstab.qcom", [4, 0o100640, 0, 0, 1, 0, len(fstab_txt), 0, 0, 0, 0, 11, 0], fstab_txt)
+        cpio2 = b"".join(pack_boot.build_cpio_record(n, f, d) for n, f, d in [*cpio_entries, fstab_entry]) + pack_boot.build_cpio_record(pack_boot.TRAILER, trailer, b"")
+        gz2 = gzip.compress(cpio2, compresslevel=9, mtime=0)
+        ramdisk2 = gz2 + b"\x00" * (-len(gz2) % 4) + footer
+        boot_bytes2 = build_boot_v2(
+            template, kernel=kernel, ramdisk=ramdisk2, second=b"", recovery_dtbo=b"", dtb=dtb,
+            cmdline="androidboot.hardware=qcom androidboot.vbmeta.device_state=unlocked bootconfig",
+        )
+        boot_path2 = self.root / "boot_noksu_vdlkm.img"
+        boot_path2.write_bytes(boot_bytes2)
+        info2, _elfs2, _warns2 = _inspect_boot_image(
+            boot_path2, "noksu", allow_zero_boot_ko=True, expected_slotselect=True
+        )
+        self.assertTrue(info2["vendor_dlkm_fstab"])
+
+        fx3_fstab = (
+            "vendor /vendor erofs ro wait,avb=vbmeta_vendor,logical,first_stage_mount\n"
+            "vendor_dlkm /vendor_dlkm ext4 noatime,ro,errors=panic wait,logical,first_stage_mount\n"
+            "odm /odm erofs ro wait,logical,first_stage_mount\n"
+        ).encode("utf-8")
+        fx3_entry = (b"fstab.qcom", [4, 0o100640, 0, 0, 1, 0, len(fx3_fstab), 0, 0, 0, 0, 11, 0], fx3_fstab)
+        cpio3 = b"".join(pack_boot.build_cpio_record(n, f, d) for n, f, d in [*cpio_entries, fx3_entry]) + pack_boot.build_cpio_record(pack_boot.TRAILER, trailer, b"")
+        gz3 = gzip.compress(cpio3, compresslevel=9, mtime=0)
+        ramdisk3 = gz3 + b"\x00" * (-len(gz3) % 4) + footer
+        boot_bytes3 = build_boot_v2(
+            template, kernel=kernel, ramdisk=ramdisk3, second=b"", recovery_dtbo=b"", dtb=dtb,
+            cmdline="androidboot.hardware=qcom androidboot.vbmeta.device_state=unlocked bootconfig",
+        )
+        boot_path3 = self.root / "boot_noksu_fx3_vdlkm.img"
+        boot_path3.write_bytes(boot_bytes3)
+        info3, _elfs3, _warns3 = _inspect_boot_image(
+            boot_path3, "noksu", allow_zero_boot_ko=True, expected_slotselect=False
+        )
+        self.assertTrue(info3["vendor_dlkm_fstab"])
+        with self.assertRaisesRegex(BundleError, "slotselect"):
+            _inspect_boot_image(boot_path3, "noksu", allow_zero_boot_ko=True, expected_slotselect=True)
 
 
 if __name__ == "__main__":

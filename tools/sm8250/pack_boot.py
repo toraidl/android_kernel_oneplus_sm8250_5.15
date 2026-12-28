@@ -176,6 +176,316 @@ def apply_ksu_lkm_overlay(
     return out, first_ino + 2
 
 
+VENDOR_DLKM_FSTAB_NAME = b"fstab.qcom"
+FORBIDDEN_VENDOR_DLKM_FLAGS = frozenset({"formattable", "nofail", "latemount"})
+REQUIRED_VENDOR_DLKM_BASE_FLAGS = frozenset({"wait", "logical", "first_stage_mount"})
+REQUIRED_VENDOR_DLKM_FLAGS = REQUIRED_VENDOR_DLKM_BASE_FLAGS
+
+
+def _parse_fstab_active_lines(lines: list[str]) -> list[tuple[int, list[str]]]:
+    active: list[tuple[int, list[str]]] = []
+    for idx, raw in enumerate(lines):
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        fields = stripped.split()
+        if len(fields) >= 5:
+            active.append((idx, fields))
+    return active
+
+
+def _extract_avb_flags(fs_mgr_flags: list[str]) -> list[str]:
+    return [
+        tok for tok in fs_mgr_flags
+        if tok == "avb" or tok.startswith("avb=") or tok.startswith("avb_keys=")
+    ]
+
+
+def _infer_vendor_anchor_slotselect(active: list[tuple[int, list[str]]]) -> bool | None:
+    vendor_rows = [
+        fields for _idx, fields in active
+        if fields[0] == "vendor" and fields[1] == "/vendor"
+    ]
+    if not vendor_rows:
+        return None
+    slot_flags = {
+        "slotselect" in [tok for tok in fields[4].split(",") if tok]
+        for fields in vendor_rows
+    }
+    if len(slot_flags) != 1:
+        raise ValueError("ambiguous slotselect flag across /vendor fstab entries")
+    return next(iter(slot_flags))
+
+
+def has_valid_vendor_dlkm_fstab_entry(
+    text: str,
+    *,
+    expected_slotselect: bool | None = None,
+) -> tuple[bool, dict | None]:
+    """Check whether an fstab contains one valid first-stage ext4 /vendor_dlkm entry."""
+    lines = text.splitlines()
+    active = _parse_fstab_active_lines(lines)
+    matches = [
+        (idx, fields)
+        for idx, fields in active
+        if fields[0] == "vendor_dlkm"
+        or fields[0].startswith("vendor_dlkm_")
+        or fields[1] == "/vendor_dlkm"
+    ]
+    if not matches:
+        return False, None
+    if len(matches) > 1:
+        raise ValueError("fstab contains duplicate or conflicting /vendor_dlkm entries")
+
+    idx, fields = matches[0]
+    src, mnt, fstype, mnt_opts_raw, fs_flags_raw = fields[:5]
+    if src != "vendor_dlkm":
+        raise ValueError(f"vendor_dlkm fstab src must be 'vendor_dlkm' without slot suffix, got {src!r}")
+    if mnt != "/vendor_dlkm":
+        raise ValueError(f"vendor_dlkm fstab mount point must be '/vendor_dlkm', got {mnt!r}")
+    if fstype != "ext4":
+        raise ValueError(f"vendor_dlkm fstab filesystem must be 'ext4', got {fstype!r}")
+    mnt_opts = [tok for tok in mnt_opts_raw.split(",") if tok]
+    if "ro" not in mnt_opts:
+        raise ValueError(f"vendor_dlkm fstab mount options must include 'ro', got {mnt_opts_raw!r}")
+    fs_flags = [tok for tok in fs_flags_raw.split(",") if tok]
+    fs_flag_set = set(fs_flags)
+    missing = sorted(REQUIRED_VENDOR_DLKM_BASE_FLAGS - fs_flag_set)
+    if missing:
+        raise ValueError(f"vendor_dlkm fstab missing required fs_mgr flags: {missing}")
+    forbidden = sorted(FORBIDDEN_VENDOR_DLKM_FLAGS & fs_flag_set)
+    if forbidden:
+        raise ValueError(f"vendor_dlkm fstab contains forbidden fs_mgr flags: {forbidden}")
+
+    anchor_slotselect = _infer_vendor_anchor_slotselect(active)
+    if expected_slotselect is not None:
+        if anchor_slotselect is not None and anchor_slotselect != expected_slotselect:
+            raise ValueError(
+                f"fstab /vendor slotselect={anchor_slotselect} conflicts with expected slotselect={expected_slotselect}"
+            )
+        want_slotselect: bool | None = expected_slotselect
+    else:
+        want_slotselect = anchor_slotselect
+
+    has_slotselect = "slotselect" in fs_flag_set
+    if want_slotselect is True and not has_slotselect:
+        raise ValueError("vendor_dlkm fstab missing required fs_mgr flag 'slotselect' for A/B layout")
+    if want_slotselect is False and has_slotselect:
+        raise ValueError("vendor_dlkm fstab must not include 'slotselect' for A-only layout")
+
+    return True, {
+        "line_number": idx + 1,
+        "line": lines[idx].strip(),
+        "fstype": fstype,
+        "mnt_opts": mnt_opts,
+        "fs_mgr_flags": fs_flags,
+        "slotselect": has_slotselect,
+        "avb_flags": _extract_avb_flags(fs_flags),
+    }
+
+
+def patch_first_stage_fstab_vendor_dlkm(
+    text: str,
+    *,
+    avb_mode: str = "match-vendor",
+    expected_slotselect: bool | None = None,
+) -> tuple[str, dict]:
+    """Insert a first-stage ext4 /vendor_dlkm entry after /vendor and before /odm."""
+    if avb_mode not in ("match-vendor", "none", "avb"):
+        raise ValueError(f"unsupported vendor_dlkm avb_mode: {avb_mode!r}")
+
+    newline = "\r\n" if "\r\n" in text else "\n"
+    trailing_nl = text.endswith("\n")
+    lines = text.splitlines()
+    active = _parse_fstab_active_lines(lines)
+
+    vendor_indices = [
+        idx for idx, fields in active
+        if fields[0] == "vendor" and fields[1] == "/vendor"
+    ]
+    if not vendor_indices:
+        raise ValueError("fstab is missing a /vendor anchor entry")
+    active_pos = {idx: pos for pos, (idx, _f) in enumerate(active)}
+    vendor_positions = [active_pos[idx] for idx in vendor_indices]
+    if vendor_positions != list(range(vendor_positions[0], vendor_positions[-1] + 1)):
+        raise ValueError("fstab /vendor entries are not contiguous; refusing ambiguous anchor")
+
+    odm_indices = [
+        idx for idx, fields in active
+        if fields[0] == "odm" and fields[1] == "/odm"
+    ]
+    if odm_indices and max(vendor_indices) >= min(odm_indices):
+        raise ValueError("fstab /vendor anchor does not precede /odm")
+
+    vendor_slotselect = _infer_vendor_anchor_slotselect(active)
+    assert vendor_slotselect is not None
+    if expected_slotselect is not None and vendor_slotselect != expected_slotselect:
+        raise ValueError(
+            f"fstab /vendor slotselect={vendor_slotselect} conflicts with target slotselect={expected_slotselect}"
+        )
+
+    vendor_avb_sets = {
+        tuple(_extract_avb_flags(lines[idx].split()[4].split(",")))
+        for idx in vendor_indices
+    }
+    if avb_mode == "match-vendor":
+        if len(vendor_avb_sets) != 1:
+            raise ValueError("ambiguous avb flags across /vendor fstab entries")
+        avb_flags = list(next(iter(vendor_avb_sets)))
+    elif avb_mode == "avb":
+        avb_flags = ["avb"]
+    else:
+        avb_flags = []
+
+    present, existing = has_valid_vendor_dlkm_fstab_entry(
+        text, expected_slotselect=vendor_slotselect
+    )
+    if present:
+        assert existing is not None
+        if existing["avb_flags"] != avb_flags:
+            raise ValueError(
+                "existing /vendor_dlkm fstab entry avb flags "
+                f"{existing['avb_flags']!r} conflict with requested {avb_flags!r}"
+            )
+        existing_idx = existing["line_number"] - 1
+        if existing_idx <= max(vendor_indices) or (odm_indices and existing_idx >= min(odm_indices)):
+            raise ValueError("existing /vendor_dlkm fstab entry is not ordered after /vendor and before /odm")
+        return text, {
+            **existing,
+            "changed": False,
+            "already_present": True,
+            "avb_mode": avb_mode,
+        }
+
+    fs_mgr_tokens = ["wait", "logical", "first_stage_mount"]
+    if vendor_slotselect:
+        fs_mgr_tokens.append("slotselect")
+    fs_mgr_tokens.extend(avb_flags)
+    new_line = (
+        f"{'vendor_dlkm':<56}"
+        f"{'/vendor_dlkm':<23}"
+        f"{'ext4':<8}"
+        f"{'noatime,ro,errors=panic':<53}"
+        f"{','.join(fs_mgr_tokens)}"
+    )
+    insert_at = max(vendor_indices) + 1
+    updated = list(lines)
+    updated.insert(insert_at, new_line)
+    out_text = newline.join(updated) + (newline if trailing_nl else "")
+    ok, verified = has_valid_vendor_dlkm_fstab_entry(
+        out_text, expected_slotselect=vendor_slotselect
+    )
+    if not ok or verified is None:
+        raise ValueError("patched fstab failed /vendor_dlkm readback validation")
+    return out_text, {
+        **verified,
+        "changed": True,
+        "already_present": False,
+        "avb_mode": avb_mode,
+    }
+
+
+def apply_vendor_dlkm_fstab_overlay(
+    entries: list[tuple[bytes, list[int], bytes]],
+    *,
+    avb_mode: str = "match-vendor",
+    expected_slotselect: bool | None = None,
+) -> tuple[list[tuple[bytes, list[int], bytes]], dict]:
+    """Update ramdisk fstab.qcom in-place to mount logical ext4 /vendor_dlkm."""
+    matches = [idx for idx, (name, _f, _d) in enumerate(entries) if name == VENDOR_DLKM_FSTAB_NAME]
+    if len(matches) != 1:
+        raise ValueError(
+            f"ramdisk must contain exactly one {VENDOR_DLKM_FSTAB_NAME.decode()} entry (found {len(matches)})"
+        )
+    idx = matches[0]
+    name, fields, data = entries[idx]
+    if not stat.S_ISREG(fields[1]):
+        raise ValueError(f"ramdisk {name.decode()} is not a regular file")
+    try:
+        orig_text = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"ramdisk {name.decode()} is not valid UTF-8: {exc}") from exc
+    new_text, info = patch_first_stage_fstab_vendor_dlkm(
+        orig_text, avb_mode=avb_mode, expected_slotselect=expected_slotselect
+    )
+    new_data = new_text.encode("utf-8")
+    new_fields = list(fields)
+    new_fields[6] = len(new_data)
+    out = list(entries)
+    out[idx] = (name, new_fields, new_data)
+    info["orig_sha256"] = sha256_bytes(data)
+    info["new_sha256"] = sha256_bytes(new_data)
+    return out, info
+
+
+def verify_ramdisk_cpio_diff(
+    stock_entries: list[tuple[bytes, list[int], bytes]],
+    readback_entries: list[tuple[bytes, list[int], bytes]],
+    *,
+    allow_fstab_qcom: bool = False,
+    allow_ksu_lkm: bool = False,
+    expected_slotselect: bool | None = None,
+) -> None:
+    """Ensure only explicitly authorized ramdisk CPIO entries changed from stock."""
+    mod_prefix = b"lib/modules/5.15"
+
+    def is_module_path(name: bytes) -> bool:
+        return name in (b"lib", b"lib/modules", mod_prefix) or name.startswith(mod_prefix + b"/")
+
+    def filter_map(items: list[tuple[bytes, list[int], bytes]]) -> dict[bytes, tuple[list[int], bytes]]:
+        out: dict[bytes, tuple[list[int], bytes]] = {}
+        for name, fields, data in items:
+            if is_module_path(name):
+                continue
+            if name in out:
+                raise ValueError(f"GATE FAIL: duplicate CPIO entry in ramdisk: {name.decode('utf-8', 'replace')}")
+            out[name] = (fields, data)
+        return out
+
+    stock_map = filter_map(stock_entries)
+    rb_map = filter_map(readback_entries)
+
+    allowed_changed: set[bytes] = set()
+    allowed_added: set[bytes] = set()
+    if allow_fstab_qcom:
+        allowed_changed.add(VENDOR_DLKM_FSTAB_NAME)
+    if allow_ksu_lkm:
+        allowed_changed.add(b"init")
+        allowed_added.update((b"init.real", b"kernelsu.ko"))
+
+    removed = sorted(set(stock_map) - set(rb_map))
+    if removed:
+        raise ValueError(
+            "GATE FAIL: unexpected removed ramdisk CPIO entries: "
+            f"{[n.decode('utf-8', 'replace') for n in removed[:5]]}"
+        )
+
+    added = sorted(set(rb_map) - set(stock_map) - allowed_added)
+    if added:
+        raise ValueError(
+            "GATE FAIL: unexpected added ramdisk CPIO entries: "
+            f"{[n.decode('utf-8', 'replace') for n in added[:5]]}"
+        )
+
+    for name, (s_fields, s_data) in sorted(stock_map.items()):
+        r_fields, r_data = rb_map[name]
+        if name in allowed_changed:
+            if name == VENDOR_DLKM_FSTAB_NAME:
+                if (s_fields[1], s_fields[2], s_fields[3]) != (r_fields[1], r_fields[2], r_fields[3]):
+                    raise ValueError("GATE FAIL: fstab.qcom mode/owner changed during packing")
+                ok, _info = has_valid_vendor_dlkm_fstab_entry(
+                    r_data.decode("utf-8"),
+                    expected_slotselect=expected_slotselect,
+                )
+                if not ok:
+                    raise ValueError("GATE FAIL: readback fstab.qcom missing valid /vendor_dlkm entry")
+            continue
+        if (s_fields[1], s_fields[2], s_fields[3]) != (r_fields[1], r_fields[2], r_fields[3]) or s_data != r_data:
+            raise ValueError(
+                f"GATE FAIL: unauthorized ramdisk CPIO entry modification: {name.decode('utf-8', 'replace')}"
+            )
+
+
 def verify_bootconfig_footer(footer: bytes) -> tuple[str, int]:
     """Validate #BOOTCONFIG trailer magic and checksum; return (text, size)."""
     if not footer.endswith(b"#BOOTCONFIG\n") or len(footer) < 20:
@@ -572,7 +882,18 @@ def main() -> None:
     ap.add_argument("--migration-report", "--dtb-report", dest="migration_report",
                     required=True, type=Path,
                     help="DTB validation report (dtb-report.json from build_dtb.py or legacy migration-report.json)")
-    ap.add_argument("--stock-boot", required=True, type=Path)
+    boot_base_group = ap.add_mutually_exclusive_group(required=True)
+    boot_base_group.add_argument("--stock-boot", type=Path)
+    boot_base_group.add_argument(
+        "--base-boot",
+        type=Path,
+        help="verified Boot v2 container whose non-module ramdisk matches sibling ramdisk.stock",
+    )
+    ap.add_argument(
+        "--stock-ramdisk",
+        type=Path,
+        help="pinned ramdisk.stock for --base-boot verification (default: sibling of --stock-summary)",
+    )
     kernel_source_group = ap.add_mutually_exclusive_group(required=True)
     kernel_source_group.add_argument("--kernel-image", type=Path)
     kernel_source_group.add_argument("--donor-boot", type=Path)
@@ -593,14 +914,18 @@ def main() -> None:
                     help="strip .debug* sections from staged .ko modules via llvm-strip")
     ap.add_argument("--llvm-strip", type=str,
                     help="llvm-strip executable (used with --strip-debug; defaults to PATH)")
-    ap.add_argument("--bootconfig-profile", choices=("default", "unified"), default="default",
-                    help="default preserves legacy cmdline/136B bootconfig; unified emits 604B #BOOTCONFIG")
+    ap.add_argument("--bootconfig-profile", choices=("default", "unified", "preserve"), default="default",
+                    help="default preserves legacy cmdline/136B bootconfig; unified emits 604B #BOOTCONFIG; preserve keeps --base-boot #BOOTCONFIG and cmdline")
     ap.add_argument("--cmdline-extra", action="append", default=[],
                     help="append an extra kernel cmdline token (repeatable)")
     ap.add_argument("--ksu-lkm", action="store_true",
                     help="stage KSU LKM ramdisk wrapper (requires --ksuinit and --kernelsu-ko)")
     ap.add_argument("--ksuinit", type=Path, help="ksuinit binary for --ksu-lkm")
     ap.add_argument("--kernelsu-ko", type=Path, help="kernelsu.ko module for --ksu-lkm")
+    ap.add_argument("--vendor-dlkm-fstab", action="store_true",
+                    help="insert first-stage ext4 /vendor_dlkm entry into ramdisk fstab.qcom")
+    ap.add_argument("--vendor-dlkm-avb", choices=("match-vendor", "none", "avb"), default=None,
+                    help="AVB flag policy for --vendor-dlkm-fstab (default: match-vendor)")
     ap.add_argument("--vmlinux-symvers", type=Path,
                     help="enable offline Boot (+ optional Vendor) modversions ABI CRC closure gate")
     ap.add_argument("--vendor-modules-dir", type=Path,
@@ -637,6 +962,13 @@ def main() -> None:
         ap.error("--ksu-lkm requires both --ksuinit and --kernelsu-ko")
     if not args.ksu_lkm and (args.ksuinit is not None or args.kernelsu_ko is not None):
         ap.error("--ksuinit and --kernelsu-ko require --ksu-lkm")
+    if args.vendor_dlkm_avb is not None and not args.vendor_dlkm_fstab:
+        ap.error("--vendor-dlkm-avb requires --vendor-dlkm-fstab")
+    if args.stock_ramdisk is not None and args.base_boot is None:
+        ap.error("--stock-ramdisk requires --base-boot")
+    if args.bootconfig_profile == "preserve" and args.base_boot is None:
+        ap.error("--bootconfig-profile preserve requires --base-boot")
+    vendor_dlkm_avb_mode = args.vendor_dlkm_avb or "match-vendor"
     if args.vendor_modules_dir is not None and args.vmlinux_symvers is None:
         ap.error("--vendor-modules-dir requires --vmlinux-symvers")
 
@@ -647,19 +979,27 @@ def main() -> None:
     profile = profile_for(args.board)
     validate_environment(args.board, profile)
     stock_summary, _ = validate_stock_summary(args.stock_summary, args.board)
-    require_input_file(args.stock_boot, "stock boot image")
+    base_boot_path = args.stock_boot if args.stock_boot is not None else args.base_boot
+    base_boot_label = "stock boot image" if args.stock_boot is not None else "base boot image"
+    require_input_file(base_boot_path, base_boot_label)
+    stock_ramdisk_path = None
+    if args.base_boot is not None:
+        stock_ramdisk_path = args.stock_ramdisk or (args.stock_summary.parent / "ramdisk.stock")
+        require_input_file(stock_ramdisk_path, "pinned ramdisk.stock")
     require_input_file(args.dtb, "migrated DTB")
     if args.kernel_image is not None:
         require_input_file(args.kernel_image, "explicit kernel Image")
     else:
         require_input_file(args.donor_boot, "pinned kernel donor boot image")
-    stock_digest = sha256_file(args.stock_boot)
+    stock_digest = sha256_file(base_boot_path)
     input_paths = [
-        args.stock_boot,
+        base_boot_path,
         args.dtb,
         args.stock_summary,
         args.migration_report,
     ]
+    if stock_ramdisk_path is not None:
+        input_paths.append(stock_ramdisk_path)
     if args.module_manifest is not None:
         input_paths.append(args.module_manifest)
     if args.kernel_image is not None:
@@ -746,8 +1086,9 @@ def main() -> None:
         kernel_input_sha256 = sha256_bytes(kernel)
 
     stock_identity = stock_summary["boot_container"]
-    if args.stock_boot.stat().st_size != stock_identity["size"] or stock_digest != stock_identity["sha256"]:
-        raise ValueError("stock boot input does not match the boot pinned in stock-summary.json")
+    if args.stock_boot is not None:
+        if args.stock_boot.stat().st_size != stock_identity["size"] or stock_digest != stock_identity["sha256"]:
+            raise ValueError("stock boot input does not match the boot pinned in stock-summary.json")
     migration = validate_migration_report(
         args.migration_report,
         args.board,
@@ -755,13 +1096,29 @@ def main() -> None:
         args.dtb,
         args.dtc,
     )
-    stock_blob = args.stock_boot.read_bytes()
+    stock_blob = base_boot_path.read_bytes()
     stock = parse_strict_boot_v2(stock_blob)
+    if args.base_boot is not None:
+        os_ver = struct.unpack_from("<I", stock_blob, 44)[0]
+        expected_os_ver = int(str(stock_identity["os_version"]), 0)
+        if stock.page_size != stock_identity["page_size"] or os_ver != expected_os_ver:
+            raise ValueError(
+                f"base boot container header mismatch (page_size={stock.page_size}, os_version={os_ver:#x})"
+            )
     new_dtb = args.dtb.read_bytes()
     if sha256_bytes(new_dtb) != migration["out_dtb_sha256"]:
         raise ValueError("DTB changed after verification")
     stock_cpio, stock_footer = decompress_ramdisk(stock.ramdisk)
     stock_entries = parse_cpio(stock_cpio)
+    if stock_ramdisk_path is not None:
+        pinned_cpio, _pinned_footer = decompress_ramdisk(stock_ramdisk_path.read_bytes())
+        pinned_entries = parse_cpio(pinned_cpio)
+        verify_ramdisk_cpio_diff(
+            pinned_entries,
+            stock_entries,
+            allow_fstab_qcom=False,
+            allow_ksu_lkm=False,
+        )
     # Preserve stock init/fstab/AVB entries and replace only the exact module subtree.
     module_prefix = b"lib/modules/5.15"
     merged: list[tuple[bytes, list[int], bytes]] = [
@@ -790,6 +1147,15 @@ def main() -> None:
             if rel.endswith(".ko"):
                 staged_contents[rel] = strip_ko_debug(llvm_strip_bin, data, rel, strip_cache)
     post_strip_ko_bytes = sum(len(d) for p, d in staged_contents.items() if p.endswith(".ko"))
+
+    expected_slotselect = bool(int(stock_summary["ab_slots"]) > 0)
+    vendor_dlkm_fstab_info = None
+    if args.vendor_dlkm_fstab:
+        merged, vendor_dlkm_fstab_info = apply_vendor_dlkm_fstab_overlay(
+            merged,
+            avb_mode=vendor_dlkm_avb_mode,
+            expected_slotselect=expected_slotselect,
+        )
 
     if args.ksu_lkm:
         ksuinit_bytes = args.ksuinit.read_bytes()
@@ -823,6 +1189,13 @@ def main() -> None:
         bc_footer_source = "generated-unified"
         gz_pad = b"\x00" * (-len(new_rd_gz) % 4)
         new_ramdisk = new_rd_gz + gz_pad + bc_footer
+    elif args.bootconfig_profile == "preserve":
+        trimmed_footer = stock_footer.lstrip(b"\x00")
+        verify_bootconfig_footer(trimmed_footer)
+        bc_footer = trimmed_footer
+        bc_footer_source = "preserved-base-boot"
+        gz_pad = b"\x00" * (-len(new_rd_gz) % 4)
+        new_ramdisk = new_rd_gz + gz_pad + bc_footer
     elif stock_footer:
         bc_footer = stock_footer
         bc_footer_source = "stock-ramdisk"
@@ -840,11 +1213,19 @@ def main() -> None:
         bc_footer,
         module_files,
         staged_contents,
-        allow_gz_pad=(args.bootconfig_profile == "unified"),
+        allow_gz_pad=(args.bootconfig_profile in ("unified", "preserve")),
     )
 
     if args.bootconfig_profile == "unified":
         cmdline_tokens = list(UNIFIED_CMDLINE_TOKENS) + list(args.cmdline_extra)
+        cmdline = " ".join(cmdline_tokens)
+    elif args.bootconfig_profile == "preserve":
+        cmdline_tokens = list(stock.cmdline.split())
+        if "bootconfig" not in cmdline_tokens:
+            raise ValueError("preserved base-boot cmdline is missing 'bootconfig' token")
+        for tok in args.cmdline_extra:
+            if tok not in cmdline_tokens:
+                cmdline_tokens.append(tok)
         cmdline = " ".join(cmdline_tokens)
     else:
         # Build cmdline: strip 4.19-only earlycon/console/vfb/rtb tokens that can
@@ -913,15 +1294,22 @@ def main() -> None:
     bad_modes = check_cpio_modes(rb_entries)
     if bad_modes:
         raise ValueError(f"GATE FAIL: invalid CPIO modes detected: {bad_modes[:5]}")
+    verify_ramdisk_cpio_diff(
+        stock_entries,
+        rb_entries,
+        allow_fstab_qcom=args.vendor_dlkm_fstab,
+        allow_ksu_lkm=args.ksu_lkm,
+        expected_slotselect=expected_slotselect if args.vendor_dlkm_fstab else None,
+    )
 
     bc_text_verified, _bc_len = verify_bootconfig_footer(bc_footer)
-    if args.bootconfig_profile == "unified":
+    if args.bootconfig_profile in ("unified", "preserve"):
         if len(readback.ramdisk) % 4 != 0:
-            raise ValueError("GATE FAIL: unified ramdisk size is not 4-byte aligned")
+            raise ValueError("GATE FAIL: ramdisk size is not 4-byte aligned for #BOOTCONFIG")
         if len(cmdline.encode("ascii")) > 511:
-            raise ValueError(f"GATE FAIL: unified cmdline exceeds 511 bytes ({len(cmdline)} B)")
+            raise ValueError(f"GATE FAIL: cmdline exceeds 511 bytes ({len(cmdline)} B)")
         if "hb_ms" in bc_text_verified or "hb_ms" in cmdline:
-            raise ValueError("GATE FAIL: unified bootconfig/cmdline must not contain hb_ms")
+            raise ValueError("GATE FAIL: bootconfig/cmdline must not contain hb_ms")
 
     boot_ko_elfs: dict[str, dict] = {}
     debug_offenders: list[str] = []
@@ -1044,11 +1432,17 @@ def main() -> None:
         "post_strip_ko_bytes": post_strip_ko_bytes,
         "bootconfig_profile": args.bootconfig_profile,
         "ksu_lkm": args.ksu_lkm,
+        "vendor_dlkm_fstab": vendor_dlkm_fstab_info,
         "abi_closure": abi_report,
         "cmdline": cmdline,
         "gates": {
             "target_identity_match": migration["target"] == args.board,
-            "stock_boot_matches_summary": stock_digest == stock_identity["sha256"],
+            "stock_boot_matches_summary": (
+                stock_digest == stock_identity["sha256"]
+                if args.stock_boot is not None
+                else None
+            ),
+            "base_boot_ramdisk_matches_stock": True if args.base_boot is not None else None,
             "migration_identity_matches_stock": (
                 migration["stock_identity_sha256"] == stock_summary["stock_identity_sha256"]
                 if migration.get("schema_version") == 1
@@ -1089,6 +1483,8 @@ def main() -> None:
             "bootconfig_present": bc_footer.endswith(b"#BOOTCONFIG\n") and "bootconfig" in cmdline.split(),
             "cmdline_under_512b": len(cmdline.encode("ascii")) <= 511,
             "zero_bad_cpio_modes": len(bad_modes) == 0,
+            "ramdisk_non_module_diff_clean": True,
+            "vendor_dlkm_fstab_valid": True if args.vendor_dlkm_fstab else None,
             "zero_debug_sections": (len(debug_offenders) == 0) if args.strip_debug else None,
             "abi_closure_ok": abi_report["ok"] if abi_report is not None else None,
             "boot_v2_roundtrip_matches": True,
@@ -1115,12 +1511,19 @@ def main() -> None:
             report["kernel_sha256_matches_input"] = (
                 report["kernel_readback_sha256"] == kernel_input_sha256
             )
-            verify_module_ramdisk(
+            disk_rb_entries = verify_module_ramdisk(
                 disk_readback.ramdisk,
                 bc_footer,
                 module_files,
                 staged_contents,
-                allow_gz_pad=(args.bootconfig_profile == "unified"),
+                allow_gz_pad=(args.bootconfig_profile in ("unified", "preserve")),
+            )
+            verify_ramdisk_cpio_diff(
+                stock_entries,
+                disk_rb_entries,
+                allow_fstab_qcom=args.vendor_dlkm_fstab,
+                allow_ksu_lkm=args.ksu_lkm,
+                expected_slotselect=expected_slotselect if args.vendor_dlkm_fstab else None,
             )
             report["gates"]["boot_v2_roundtrip_matches"] = True
             report["gates"]["module_tree_roundtrip_matches"] = True

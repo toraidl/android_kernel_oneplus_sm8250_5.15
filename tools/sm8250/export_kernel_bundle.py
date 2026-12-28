@@ -61,7 +61,9 @@ from elf_abi import (  # noqa: E402
 )
 from pack_boot import (  # noqa: E402
     BOOT_CAP_BYTES,
+    VENDOR_DLKM_FSTAB_NAME,
     decompress_ramdisk,
+    has_valid_vendor_dlkm_fstab_entry,
     parse_cpio,
 )
 
@@ -70,9 +72,16 @@ SERIES = "5.15"
 MODULE_SUBDIR = f"lib/modules/{SERIES}"
 
 BOARD_TO_DEVICE = {
-    "kebab": {"device": "OnePlus8T", "project_id": 19805, "soc": "SM8250"},
-    "findx3": {"device": "OP4E5D", "project_id": 20061, "soc": "SM8250"},
+    "kebab": {"device": "OnePlus8T", "project_id": 19805, "soc": "SM8250", "ab_slots": 1},
+    "findx3": {"device": "OP4E5D", "project_id": 20061, "soc": "SM8250", "ab_slots": 0},
 }
+
+
+def _expected_slotselect_for_device(device: str) -> bool | None:
+    for meta in BOARD_TO_DEVICE.values():
+        if meta["device"] == device:
+            return bool(meta["ab_slots"] > 0)
+    return None
 
 DEFAULT_NETMGR_ALLOWLIST = frozenset({
     "7cfe301cdfb60d7af228f327a2c1b07af622aa0cc1c92331ea9b6215c19b17f1",
@@ -339,6 +348,7 @@ def _inspect_boot_image(
     expected_variant: str,
     *,
     allow_zero_boot_ko: bool = False,
+    expected_slotselect: bool | None = None,
 ) -> tuple[dict[str, Any], dict[str, dict[str, Any]], list[str]]:
     if path.is_symlink() or not path.is_file():
         raise BundleError(f"boot_{expected_variant} missing or symlink: {path}")
@@ -375,8 +385,17 @@ def _inspect_boot_image(
     prefix = f"{MODULE_SUBDIR}/"
     boot_elfs: dict[str, dict[str, Any]] = {}
     ksu_elf: dict[str, Any] | None = None
+    vendor_dlkm_fstab = False
     for ename, _ef, edata in entries:
         nm = ename.decode("utf-8", errors="replace")
+        if ename == VENDOR_DLKM_FSTAB_NAME:
+            try:
+                vendor_dlkm_fstab, _vinfo = has_valid_vendor_dlkm_fstab_entry(
+                    edata.decode("utf-8", errors="replace"),
+                    expected_slotselect=expected_slotselect,
+                )
+            except ValueError as exc:
+                raise BundleError(f"boot_{expected_variant} invalid fstab.qcom /vendor_dlkm entry: {exc}") from exc
         if nm == "kernelsu.ko":
             ksu_elf = parse_elf64_ko(edata)
         elif nm.startswith(prefix) and nm.endswith(".ko"):
@@ -402,6 +421,7 @@ def _inspect_boot_image(
         "bootconfig_required": True,
         "ramdisk_modules_dir": MODULE_SUBDIR if has_ramdisk_ko else "",
         "ksu_mode": ksu_mode,
+        "vendor_dlkm_fstab": vendor_dlkm_fstab,
     }
     return info, boot_elfs, warnings
 
@@ -538,7 +558,10 @@ def verify_bundle(
         bpath = bundle_dir / brel
         allow_zero = binfo.get("ramdisk_modules_dir") == ""
         checked, boot_elfs, bwarns = _inspect_boot_image(
-            bpath, variant, allow_zero_boot_ko=allow_zero
+            bpath,
+            variant,
+            allow_zero_boot_ko=allow_zero,
+            expected_slotselect=_expected_slotselect_for_device(device),
         )
         warnings.extend(bwarns)
         if checked["sha256"] != binfo.get("sha256") or checked["size"] != binfo.get("size"):
@@ -547,6 +570,11 @@ def verify_bundle(
             raise BundleError(
                 f"boot_{variant} ramdisk_modules_dir mismatch: "
                 f"actual={checked['ramdisk_modules_dir']!r}, manifest={binfo.get('ramdisk_modules_dir')!r}"
+            )
+        if "vendor_dlkm_fstab" in binfo and bool(binfo["vendor_dlkm_fstab"]) != checked["vendor_dlkm_fstab"]:
+            raise BundleError(
+                f"boot_{variant} vendor_dlkm_fstab mismatch: "
+                f"actual={checked['vendor_dlkm_fstab']!r}, manifest={binfo.get('vendor_dlkm_fstab')!r}"
             )
         if require_stripped:
             unstripped = [
@@ -759,9 +787,13 @@ def build_bundle(args: argparse.Namespace) -> int:
         if "noksu" not in {v for v, _ in boot_inputs}:
             warnings.append("no --boot-noksu provided; bundle only includes KSU/custom boot variant(s)")
 
+        board_slotselect = bool(BOARD_TO_DEVICE[args.board]["ab_slots"] > 0)
         for variant, bsrc in boot_inputs:
             binfo, _boot_elfs, bwarns = _inspect_boot_image(
-                bsrc, variant, allow_zero_boot_ko=args.allow_zero_boot_ko
+                bsrc,
+                variant,
+                allow_zero_boot_ko=args.allow_zero_boot_ko,
+                expected_slotselect=board_slotselect,
             )
             warnings.extend(bwarns)
             shutil.copy2(bsrc, stage_dir / binfo["path"])

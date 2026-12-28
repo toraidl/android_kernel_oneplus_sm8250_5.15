@@ -163,6 +163,95 @@ class BuildShellTests(unittest.TestCase):
             self.assertEqual(rejected.returncode, 2)
             self.assertIn("--feature requires --native-modules", rejected.stderr)
 
+    def test_pack_boot_forwards_vendor_dlkm_flags(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            dtb_dir = Path(temp)
+            dtb = dtb_dir / "kona-v2.1-19805.dtb"
+            dtb.write_bytes(b"placeholder")
+            (dtb_dir / "dtb-report.json").write_bytes(b"placeholder")
+            (dtb_dir / "stock-summary.json").write_text("{}")
+            result = self.run_pack(
+                "--stock-dir", str(dtb_dir),
+                "--stock-boot", str(dtb_dir / "stock.img"),
+                "--kernel-image", str(dtb_dir / "Image"),
+                "--zero-boot-modules",
+                "--dtb", str(dtb),
+                "--vendor-dlkm-fstab",
+                "--vendor-dlkm-avb", "none",
+                "--validate-only",
+            )
+            self.assertNotIn("unknown pack-boot argument", result.stderr)
+            self.assertIn("unsupported stock summary schema", result.stderr)
+
+            rejected = self.run_pack(
+                "--stock-dir", str(dtb_dir),
+                "--stock-boot", str(dtb_dir / "stock.img"),
+                "--kernel-image", str(dtb_dir / "Image"),
+                "--zero-boot-modules",
+                "--dtb", str(dtb),
+                "--vendor-dlkm-avb", "avb",
+                "--validate-only",
+            )
+            self.assertEqual(rejected.returncode, 2)
+            self.assertIn("--vendor-dlkm-avb requires --vendor-dlkm-fstab", rejected.stderr)
+
+    def test_pack_boot_forwards_base_boot_and_stock_ramdisk(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            dtb_dir = Path(temp)
+            dtb = dtb_dir / "kona-v2.1-19805.dtb"
+            dtb.write_bytes(b"placeholder")
+            (dtb_dir / "dtb-report.json").write_bytes(b"placeholder")
+            (dtb_dir / "stock-summary.json").write_text("{}")
+
+            forwarded = self.run_pack(
+                "--stock-dir", str(dtb_dir),
+                "--base-boot", str(dtb_dir / "base.img"),
+                "--stock-ramdisk", str(dtb_dir / "ramdisk.stock"),
+                "--bootconfig-profile", "preserve",
+                "--kernel-image", str(dtb_dir / "Image"),
+                "--zero-boot-modules",
+                "--dtb", str(dtb),
+                "--vendor-dlkm-fstab",
+                "--validate-only",
+            )
+            self.assertNotIn("unknown pack-boot argument", forwarded.stderr)
+            self.assertNotIn("exactly one of --stock-boot or --base-boot", forwarded.stderr)
+            self.assertIn("unsupported stock summary schema", forwarded.stderr)
+
+            both = self.run_pack(
+                "--stock-dir", str(dtb_dir),
+                "--stock-boot", str(dtb_dir / "stock.img"),
+                "--base-boot", str(dtb_dir / "base.img"),
+                "--kernel-image", str(dtb_dir / "Image"),
+                "--zero-boot-modules",
+                "--dtb", str(dtb),
+                "--validate-only",
+            )
+            self.assertEqual(both.returncode, 2)
+            self.assertIn("exactly one of --stock-boot or --base-boot is required", both.stderr)
+
+            neither = self.run_pack(
+                "--stock-dir", str(dtb_dir),
+                "--kernel-image", str(dtb_dir / "Image"),
+                "--zero-boot-modules",
+                "--dtb", str(dtb),
+                "--validate-only",
+            )
+            self.assertEqual(neither.returncode, 2)
+            self.assertIn("exactly one of --stock-boot or --base-boot is required", neither.stderr)
+
+            bad_ramdisk = self.run_pack(
+                "--stock-dir", str(dtb_dir),
+                "--stock-boot", str(dtb_dir / "stock.img"),
+                "--stock-ramdisk", str(dtb_dir / "ramdisk.stock"),
+                "--kernel-image", str(dtb_dir / "Image"),
+                "--zero-boot-modules",
+                "--dtb", str(dtb),
+                "--validate-only",
+            )
+            self.assertEqual(bad_ramdisk.returncode, 2)
+            self.assertIn("--stock-ramdisk requires --base-boot", bad_ramdisk.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

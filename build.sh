@@ -927,6 +927,7 @@ cmd_dt_migrate() {
 
 cmd_pack_boot() {
 	local stock_boot=""
+	local base_boot=""
 	local donor_boot=""
 	local kernel_image=""
 	local module_root=""
@@ -946,13 +947,14 @@ cmd_pack_boot() {
 	local extra_pack_args=()
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
-		--stock-boot|--donor-boot|--kernel-image|--module-root|--module-manifest|--out|--stock-dir|--migration-dir|--dtb|--dtb-report|--enforcing|--dtc)
+		--stock-boot|--base-boot|--donor-boot|--kernel-image|--module-root|--module-manifest|--out|--stock-dir|--migration-dir|--dtb|--dtb-report|--enforcing|--dtc)
 			if [[ $# -lt 2 ]]; then
 				echo "error: $1 requires a value" >&2
 				return 2
 			fi
 			case "$1" in
 			--stock-boot) stock_boot="$2" ;;
+			--base-boot) base_boot="$2" ;;
 			--donor-boot) donor_boot="$2" ;;
 			--kernel-image) kernel_image="$2" ;;
 			--module-root) module_root="$2" ;;
@@ -967,7 +969,7 @@ cmd_pack_boot() {
 			esac
 			shift 2
 			;;
-		--llvm-strip|--bootconfig-profile|--cmdline-extra|--ksuinit|--kernelsu-ko|--vmlinux-symvers|--vendor-modules-dir|--allow-crc-mismatch|--feature)
+		--llvm-strip|--bootconfig-profile|--cmdline-extra|--ksuinit|--kernelsu-ko|--vmlinux-symvers|--vendor-modules-dir|--allow-crc-mismatch|--feature|--vendor-dlkm-avb|--stock-ramdisk)
 			if [[ $# -lt 2 ]]; then
 				echo "error: $1 requires a value" >&2
 				return 2
@@ -975,7 +977,7 @@ cmd_pack_boot() {
 			extra_pack_args+=("$1" "$2")
 			shift 2
 			;;
-		--strip-debug|--ksu-lkm) extra_pack_args+=("$1"); shift ;;
+		--strip-debug|--ksu-lkm|--vendor-dlkm-fstab) extra_pack_args+=("$1"); shift ;;
 		--native-modules) native_modules=1; extra_pack_args+=("$1"); shift ;;
 		--zero-boot-modules) zero_boot_modules=1; extra_pack_args+=("$1"); shift ;;
 		--validate-only) validate_only=1; shift ;;
@@ -984,8 +986,8 @@ cmd_pack_boot() {
 	done
 	local target
 	target="$(require_explicit_target)" || return $?
-	if [[ -z "$stock_boot" ]]; then
-		echo "error: --stock-boot is required" >&2
+	if [[ -n "$stock_boot" && -n "$base_boot" ]] || [[ -z "$stock_boot" && -z "$base_boot" ]]; then
+		echo "error: exactly one of --stock-boot or --base-boot is required" >&2
 		return 2
 	fi
 	if [[ -n "$kernel_image" && -n "$donor_boot" ]] || [[ -z "$kernel_image" && -z "$donor_boot" ]]; then
@@ -1065,10 +1067,14 @@ cmd_pack_boot() {
 		--board "$target"
 		--stock-summary "$stock_dir/stock-summary.json"
 		--dtb-report "$dtb_report"
-		--stock-boot "$stock_boot"
 		--dtb "$dtb"
 		--enforcing "$enforcing"
 	)
+	if [[ -n "$stock_boot" ]]; then
+		pack_args+=(--stock-boot "$stock_boot")
+	else
+		pack_args+=(--base-boot "$base_boot")
+	fi
 	if [[ "$zero_boot_modules" -eq 0 ]]; then
 		pack_args+=(--module-root "$module_root" --module-manifest "$module_manifest")
 	fi

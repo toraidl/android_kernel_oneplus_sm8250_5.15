@@ -180,6 +180,114 @@ class BootPackGatesTests(unittest.TestCase):
         self.assertEqual(res["boot_ko_count"], 0)
         self.assertEqual(res["vendor_ko_count"], 1)
 
+    def test_vendor_dlkm_fstab_patch_and_readback_gates(self) -> None:
+        sample = (
+            "# header\n"
+            "vendor /vendor ext4 ro,barrier=1,discard wait,slotselect,logical,first_stage_mount\n"
+            "vendor /vendor erofs ro wait,slotselect,logical,first_stage_mount\n"
+            "odm /odm ext4 ro,barrier=1 wait,slotselect,logical,first_stage_mount\n"
+        )
+        patched, info = pack_boot.patch_first_stage_fstab_vendor_dlkm(sample)
+        self.assertTrue(info["changed"])
+        self.assertEqual(info["avb_flags"], [])
+        lines = patched.splitlines()
+        self.assertIn("/vendor_dlkm", lines[3])
+        self.assertIn("ext4", lines[3])
+        self.assertIn("noatime,ro,errors=panic", lines[3])
+        self.assertIn("wait,logical,first_stage_mount,slotselect", lines[3])
+        self.assertNotIn("avb", lines[3])
+        self.assertIn("/odm", lines[4])
+
+        # Idempotent when matching entry already exists.
+        patched2, info2 = pack_boot.patch_first_stage_fstab_vendor_dlkm(patched)
+        self.assertFalse(info2["changed"])
+        self.assertTrue(info2["already_present"])
+        self.assertEqual(patched2, patched)
+
+        # Conflict on AVB mismatch fails closed.
+        with self.assertRaisesRegex(ValueError, "conflict"):
+            pack_boot.patch_first_stage_fstab_vendor_dlkm(patched, avb_mode="avb")
+
+        # Inherits avb when vendor lines carry avb.
+        avb_sample = (
+            "vendor /vendor ext4 ro,barrier=1 wait,slotselect,avb,logical,first_stage_mount\n"
+            "vendor /vendor erofs ro wait,slotselect,avb,logical,first_stage_mount\n"
+            "odm /odm erofs ro wait,slotselect,logical,first_stage_mount\n"
+        )
+        patched_avb, info_avb = pack_boot.patch_first_stage_fstab_vendor_dlkm(avb_sample)
+        self.assertEqual(info_avb["avb_flags"], ["avb"])
+        self.assertIn(",avb", patched_avb.splitlines()[2])
+
+        # Rejects duplicate, slot-suffixed, forbidden flags, or missing anchor.
+        for bad_text in (
+            "odm /odm erofs ro wait,slotselect,logical,first_stage_mount\n",
+            sample + "vendor_dlkm_b /vendor_dlkm ext4 ro wait,logical,first_stage_mount,slotselect\n",
+            sample + "vendor_dlkm /vendor_dlkm ext4 ro wait,logical,first_stage_mount,slotselect,nofail\n",
+            patched + "vendor_dlkm /vendor_dlkm ext4 ro wait,logical,first_stage_mount,slotselect\n",
+        ):
+            with self.assertRaises(ValueError):
+                pack_boot.patch_first_stage_fstab_vendor_dlkm(bad_text)
+
+        # CPIO diff gate: allows fstab.qcom only when enabled; rejects unauthorized edits.
+        fstab_fields = [1, stat.S_IFREG | 0o640, 0, 0, 1, 0, len(sample), 0, 0, 0, 0, 11, 0]
+        oplus_fields = [2, stat.S_IFREG | 0o644, 0, 0, 1, 0, 4, 0, 0, 0, 0, 12, 0]
+        stock_entries = [
+            (b"fstab.qcom", fstab_fields, sample.encode("utf-8")),
+            (b"oplus.fstab", oplus_fields, b"orig"),
+        ]
+        updated, _ov = pack_boot.apply_vendor_dlkm_fstab_overlay(stock_entries)
+        pack_boot.verify_ramdisk_cpio_diff(stock_entries, updated, allow_fstab_qcom=True)
+        with self.assertRaisesRegex(ValueError, "unauthorized"):
+            pack_boot.verify_ramdisk_cpio_diff(stock_entries, updated, allow_fstab_qcom=False)
+        tampered = list(updated)
+        tampered[1] = (b"oplus.fstab", list(oplus_fields), b"hack")
+        with self.assertRaisesRegex(ValueError, "unauthorized"):
+            pack_boot.verify_ramdisk_cpio_diff(stock_entries, tampered, allow_fstab_qcom=True)
+
+    def test_vendor_dlkm_fstab_a_only_findx3_adaptive_slotselect(self) -> None:
+        fx3_sample = (
+            "vendor /vendor ext4 ro,barrier=1,discard wait,avb=vbmeta_vendor,logical,first_stage_mount\n"
+            "vendor /vendor erofs ro wait,avb=vbmeta_vendor,logical,first_stage_mount\n"
+            "odm /odm ext4 ro,barrier=1 wait,logical,first_stage_mount\n"
+        )
+        patched_match, info_match = pack_boot.patch_first_stage_fstab_vendor_dlkm(
+            fx3_sample, expected_slotselect=False
+        )
+        self.assertTrue(info_match["changed"])
+        self.assertFalse(info_match["slotselect"])
+        self.assertEqual(info_match["avb_flags"], ["avb=vbmeta_vendor"])
+        vdlkm_line = patched_match.splitlines()[2]
+        self.assertIn("wait,logical,first_stage_mount,avb=vbmeta_vendor", vdlkm_line)
+        self.assertNotIn("slotselect", vdlkm_line)
+
+        patched_none, info_none = pack_boot.patch_first_stage_fstab_vendor_dlkm(
+            fx3_sample, avb_mode="none", expected_slotselect=False
+        )
+        self.assertFalse(info_none["slotselect"])
+        self.assertEqual(info_none["avb_flags"], [])
+        self.assertTrue(patched_none.splitlines()[2].endswith("wait,logical,first_stage_mount"))
+
+        patched_none2, info_none2 = pack_boot.patch_first_stage_fstab_vendor_dlkm(
+            patched_none, avb_mode="none", expected_slotselect=False
+        )
+        self.assertFalse(info_none2["changed"])
+        self.assertEqual(patched_none2, patched_none)
+
+        with self.assertRaisesRegex(ValueError, "slotselect"):
+            pack_boot.patch_first_stage_fstab_vendor_dlkm(fx3_sample, expected_slotselect=True)
+        bad_aonly = (
+            fx3_sample
+            + "vendor_dlkm /vendor_dlkm ext4 noatime,ro,errors=panic wait,logical,first_stage_mount,slotselect\n"
+        )
+        with self.assertRaisesRegex(ValueError, "must not include 'slotselect'"):
+            pack_boot.has_valid_vendor_dlkm_fstab_entry(bad_aonly)
+        bad_ab = (
+            "vendor /vendor erofs ro wait,slotselect,logical,first_stage_mount\n"
+            "vendor_dlkm /vendor_dlkm ext4 noatime,ro,errors=panic wait,logical,first_stage_mount\n"
+        )
+        with self.assertRaisesRegex(ValueError, "missing required fs_mgr flag 'slotselect'"):
+            pack_boot.has_valid_vendor_dlkm_fstab_entry(bad_ab)
+
 
 if __name__ == "__main__":
     unittest.main()

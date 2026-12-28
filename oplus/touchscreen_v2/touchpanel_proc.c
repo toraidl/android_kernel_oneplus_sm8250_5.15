@@ -855,16 +855,20 @@ static ssize_t proc_game_switch_write(struct file *file,
 		ts->ts_ops->mode_switch(ts->chip_data, MODE_GAME, value > 0);
 
 		if (value > 0) {
-			if (!ts->smooth_level_array_support && ts->ts_ops->smooth_lv_set)
+			if (!ts->smooth_level_array_support && ts->smooth_level_default &&
+			    ts->ts_ops->smooth_lv_set)
 				ts->ts_ops->smooth_lv_set(ts->chip_data, ts->smooth_level_default);
-			if (!ts->sensitive_level_array_support && ts->ts_ops->sensitive_lv_set)
+			if (!ts->sensitive_level_array_support && ts->sensitive_level_default &&
+			    ts->ts_ops->sensitive_lv_set)
 				ts->ts_ops->sensitive_lv_set(ts->chip_data, ts->sensitive_level_default);
 			if (ts->major_rate_limit_support)
 				ts->major_rate_limit_times = TP_MAJOR_RATE_1_16;
 		} else {
-			if (!ts->smooth_level_array_support && ts->ts_ops->smooth_lv_set)
+			if (!ts->smooth_level_array_support && ts->smooth_level_default &&
+			    ts->ts_ops->smooth_lv_set)
 				ts->ts_ops->smooth_lv_set(ts->chip_data, 0);
-			if (!ts->sensitive_level_array_support && ts->ts_ops->sensitive_lv_set)
+			if (!ts->sensitive_level_array_support && ts->sensitive_level_default &&
+			    ts->ts_ops->sensitive_lv_set)
 				ts->ts_ops->sensitive_lv_set(ts->chip_data, 0);
 			if (ts->major_rate_limit_support)
 				ts->major_rate_limit_times = 0;

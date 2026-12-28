@@ -3156,7 +3156,8 @@ static int syna_tcm_set_game_mode(struct syna_tcm_data *tcm_info, int enable)
 	    }
 	}
 	} else {
-		retval = syna_tcm_set_dynamic_config(tcm_info, DC_ERROR_PRIORITY, regval&0xF0);
+		retval = syna_tcm_set_dynamic_config(tcm_info, DC_ERROR_PRIORITY,
+						     regval & ~0x0001);
 
 		if (retval < 0) {
 			TPD_INFO("Failed to set dynamic error priority config\n");
@@ -3171,7 +3172,7 @@ static int syna_tcm_set_game_mode(struct syna_tcm_data *tcm_info, int enable)
 			return retval;
 		}*/
 
-		syna_report_refresh_switch(tcm_info, tcm_info->display_refresh_rate);
+		retval = syna_report_refresh_switch(tcm_info, tcm_info->display_refresh_rate);
 
 		if (retval < 0) {
 			TPD_INFO("Failed to set dynamic report frequence config\n");
@@ -6614,7 +6615,8 @@ static int syna_tcm_smooth_lv_set(void *chip_data, int level)
 	}
 	tcm_info->error_state_count = 0;
 
-	retval = syna_tcm_set_dynamic_config(tcm_info, DC_ERROR_PRIORITY, (level<<4)|(regval&0x01));
+	retval = syna_tcm_set_dynamic_config(tcm_info, DC_ERROR_PRIORITY,
+					     (regval & ~0x00F0) | ((level & 0x0F) << 4));
 	if (retval < 0) {
 		TPD_INFO("Failed to set smooth config\n");
 		syna_schedule_recovery(tcm_info, "smooth lv set failed",
@@ -6636,10 +6638,21 @@ static int syna_tcm_smooth_lv_set(void *chip_data, int level)
 static int syna_tcm_sensitive_lv_set(void *chip_data, int level)
 {
 	struct syna_tcm_data *tcm_info = (struct syna_tcm_data *)chip_data;
+	struct touchpanel_data *ts = tcm_info ? tcm_info->ts : NULL;
 	unsigned short regval = 0;
+	unsigned short target = (unsigned short)level;
 	int retval = 0;
 
-	retval = syna_tcm_set_dynamic_config(tcm_info, DC_NOISE_LENGTH, level);
+	if (!tcm_info) {
+		return -EINVAL;
+	}
+
+	if (level == 0 && ts && !ts->sensitive_level_array_support &&
+	    tcm_info->default_noise_length) {
+		target = tcm_info->default_noise_length;
+	}
+
+	retval = syna_tcm_set_dynamic_config(tcm_info, DC_NOISE_LENGTH, target);
 	if (retval < 0) {
 		TPD_INFO("Failed to set sensitive config\n");
 		tcm_info->error_state_count++;
@@ -6656,7 +6669,7 @@ static int syna_tcm_sensitive_lv_set(void *chip_data, int level)
 				       "sensitive_lv_hd_reset", false);
 		return retval;
 	}
-	TPD_INFO("OK synaptics sensitive lv to %d, now reg_val:%d", level, regval);
+	TPD_INFO("OK synaptics sensitive lv to %d, now reg_val:%d", target, regval);
 
 	return 0;
 }

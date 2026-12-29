@@ -54,6 +54,8 @@ enum oplus_charger_subtype {
 #define OPLUS_ICL_CDP_MA			1500
 #define OPLUS_ICL_DCP_MA			2000
 #define OPLUS_ICL_PD_9V_MA		2000
+#define OPLUS_ICL_BYPASS_DCP_MA		2500
+#define OPLUS_ICL_BYPASS_PD_9V_MA	2500
 #define OPLUS_ICL_VOOC_5V_MA		3000
 
 #define OPLUS_VOOC_ALLOW_TEMP_MIN_DECI	0	/*  0.0 C */
@@ -78,8 +80,11 @@ enum oplus_charger_subtype {
 #define OPLUS_PLC_STATUS_DISABLE	1
 #define OPLUS_PLC_STATUS_WAIT		2
 #define OPLUS_PLC_STATUS_ENABLE		3
+#define OPLUS_PLC_STATUS_NOT_ALLOW	4
 #define OPLUS_PLC_STATUS_TIMEOUT	5
 #define OPLUS_PLC_WATCHDOG_MS		240000
+#define OPLUS_PLC_HYSTERESIS_SOC	2
+#define OPLUS_PLC_MIN_EXIT_SOC		15
 #define OPLUS_CHG_UP_DELAY_COUNT	3
 
 struct oplus_chg_telemetry {
@@ -136,10 +141,13 @@ struct oplus_fastchg_state {
 	bool plc_switch;
 	int plc_soc_thr;
 	int plc_callname;
+	bool plc_force_buck;
 	bool plc_timeout;
 	bool plc_bypass_active;
 	int plc_status;
 	unsigned long plc_last_feed_jiffies;
+	int chg_path;
+	int rechg_soc;
 
 	int boot_completed;
 	int otg_switch;

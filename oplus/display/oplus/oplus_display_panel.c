@@ -316,7 +316,7 @@ static ssize_t panel_write(struct file *file, const char __user *buffer,
 
 long panel_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 {
-	unsigned int in_size, out_size, drv_size, ksize;
+	unsigned int in_size, out_size, user_size, drv_size, ksize;
 	unsigned int nr = PANEL_IOCTL_NR(cmd);
 	char static_data[128];
 	char *kdata = NULL;
@@ -343,19 +343,11 @@ long panel_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		return retcode;
 	}
 
-	drv_size = PANEL_IOCTL_SIZE(cmd);
-	out_size = drv_size;
-	in_size = drv_size;
-
-	if ((cmd & ioctl->cmd & IOC_IN) == 0) {
-		in_size = 0;
-	}
-
-	if ((cmd & ioctl->cmd & IOC_OUT) == 0) {
-		out_size = 0;
-	}
-
-	ksize = max(max(in_size, out_size), drv_size);
+	user_size = PANEL_IOCTL_SIZE(cmd);
+	drv_size = PANEL_IOCTL_SIZE(ioctl->cmd);
+	in_size = (cmd & ioctl->cmd & IOC_IN) ? min(user_size, drv_size) : 0;
+	out_size = (cmd & ioctl->cmd & IOC_OUT) ? min(user_size, drv_size) : 0;
+	ksize = max(user_size, drv_size);
 
 	if (!strcmp(ioctl->name, "PANEL_IOCTL_GET_OPLUS_BRIGHTNESS")
 			|| !strcmp(ioctl->name, "PANEL_IOCTL_GET_DIM_ALPHA")
@@ -379,7 +371,7 @@ long panel_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		}
 	}
 
-	if (copy_from_user(kdata, (void __user *)arg, in_size) != 0) {
+	if (in_size && copy_from_user(kdata, (void __user *)arg, in_size) != 0) {
 		retcode = -EFAULT;
 		goto err_panel;
 	}
@@ -390,7 +382,7 @@ long panel_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 
 	retcode = func(kdata);  /*any lock here?*/
 
-	if (copy_to_user((void __user *)arg, kdata, out_size) != 0) {
+	if (out_size && copy_to_user((void __user *)arg, kdata, out_size) != 0) {
 		retcode = -EFAULT;
 		goto err_panel;
 	}

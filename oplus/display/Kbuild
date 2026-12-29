@@ -56,7 +56,8 @@ msm_drm-$(CONFIG_DRM_OPLUS) += \
 	oplus/oplus_bl.o \
 	oplus/oplus_display_panel_feature.o \
 	oplus/oplus_display_interface.o \
-	oplus/oplus_display_panel_cabc.o
+	oplus/oplus_display_panel_cabc.o \
+	oplus/oplus_display_softiris.o
 
 msm_drm-$(CONFIG_DRM_MSM_SDE) += \
 	msm/sde/sde_crtc.o \

@@ -61,6 +61,9 @@
 #include "sde_dbg.h"
 #if defined(CONFIG_PXLW_IRIS) || defined(CONFIG_PXLW_SOFT_IRIS)
 #include "dsi_iris_api.h"
+#elif defined(OPLUS_FEATURE_DISPLAY)
+#include <drm/msm_drm_iris.h>
+#include "oplus_display_softiris.h"
 #endif
 
 /*
@@ -1832,6 +1835,11 @@ static const struct drm_ioctl_desc msm_ioctls[] = {
 	DRM_IOCTL_DEF_DRV(MSM_IRIS_OPERATE_CONF, msm_ioctl_iris_operate_conf,
 			DRM_UNLOCKED|DRM_RENDER_ALLOW),
 	DRM_IOCTL_DEF_DRV(MSM_IRIS_OPERATE_TOOL, msm_ioctl_iris_operate_tool,
+			DRM_UNLOCKED|DRM_RENDER_ALLOW),
+#elif defined(OPLUS_FEATURE_DISPLAY)
+	DRM_IOCTL_DEF_DRV(MSM_IRIS_OPERATE_CONF, oplus_ioctl_iris_operate_conf,
+			DRM_UNLOCKED|DRM_RENDER_ALLOW),
+	DRM_IOCTL_DEF_DRV(MSM_IRIS_OPERATE_TOOL, oplus_ioctl_iris_operate_tool,
 			DRM_UNLOCKED|DRM_RENDER_ALLOW),
 #endif
 };

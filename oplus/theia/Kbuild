@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# OPLUS Theia (SM8550 5.15 donor) for SM8250 5.15.
+# Non-panicking by default (allow_panic=0).
+
+ccflags-y += \
+	-I$(src) \
+	-I$(srctree)/qcom/include \
+	-DCONFIG_QCOM_PANEL_EVENT_NOTIFIER=1 \
+	-DOPLUS_FEATURE_DISPLAY \
+	-DCONFIG_OPLUS_FEATURE_THEIA_MODULE=1
+
+obj-m += oplus_theia.o
+oplus_theia-y := \
+	black_screen_check.o \
+	bright_screen_check.o \
+	theia_kevent_kernel.o \
+	powerkey_monitor.o \
+	theia_send_event.o

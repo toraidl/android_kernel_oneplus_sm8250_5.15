@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# OPLUS kp_freeze_detect (SM8550 5.15 donor) for SM8250 5.15.
+# Opt-in key-process cgroup freeze guard (disabled by default; kprobe inactive until enabled).
+
+ccflags-y += -I$(src)
+
+obj-m += kp_freeze_detect.o

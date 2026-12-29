@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# OPLUS last_boot_reason (SM8550 5.15 donor) for SM8250 5.15.
+# Provides /proc/last_boot_reason and opt-in /proc/shutdown_recorder (default off).
+
+ccflags-y += -I$(src)
+
+obj-m += last_boot_reason.o

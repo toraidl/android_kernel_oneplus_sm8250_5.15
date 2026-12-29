@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# OPLUS shutdown_detect (SM8550 5.15 donor) for SM8250 5.15.
+# Non-panicking by default (allow_panic=0); oplusreserve1 R/W opt-in (enable_reserve1_rw=0).
+
+ccflags-y += \
+	-I$(src) \
+	-I$(src)/../dfr_ubt \
+	-I$(src)/../oplus_project/include \
+	-DCONFIG_OPLUS_FEATURE_SHUTDOWN_DETECT_MODULE=1 \
+	-DCONFIG_OPLUS_BSP_DFR_USERSPACE_BACKTRACE=1
+
+obj-m += shutdown_detect.o

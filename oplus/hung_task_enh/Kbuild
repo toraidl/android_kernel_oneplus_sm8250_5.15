@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-2.0-only
+ccflags-y += -I$(src)/../../qcom/include -DCONFIG_SCHED_WALT=1
+obj-m += hung_task_enh.o

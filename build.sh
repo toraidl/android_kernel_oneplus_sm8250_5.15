@@ -33,6 +33,7 @@ Commands:
   qcom-modules      Build enabled qcom/ SoC DLKMs against shared KDIR
   stage-boot-modules  Select board .ko files from --artifact-dir and create a native manifest
   dtb               Build 5.15 DTB (kona-v2.1-<project_id>.dtb) from in-tree devicetree/
+                    PSCI cpuidle is enabled by default; pass --disable-psci-cpuidle to opt out
   extract-stock     Unpack stock boot.img and dtbo.img into stock/<target>/
   dt-migrate        Legacy: migrate stock 4.19 DTB to 5.15 and verify with fdtoverlay
                     Kebab opt-in: --disable-gpu-coresight --kernel-config PATH
@@ -822,7 +823,7 @@ cmd_dtb() {
 	local cpp="${CPP:-}"
 	local fdtoverlay="${FDTOVERLAY:-}"
 	local stock_dtbo=""
-	local enable_psci_cpuidle=0
+	local enable_psci_cpuidle=1
 	local cpuidle_apss_param=""
 	local -a extra_args=()
 	while [[ $# -gt 0 ]]; do
@@ -845,6 +846,7 @@ cmd_dtb() {
 			shift 2
 			;;
 		--enable-psci-cpuidle) enable_psci_cpuidle=1; shift ;;
+		--disable-psci-cpuidle) enable_psci_cpuidle=0; shift ;;
 		--disable-gpu-coresight) extra_args+=("$1"); shift ;;
 		*) echo "error: unknown dtb argument: $1" >&2; return 2 ;;
 		esac
@@ -872,7 +874,11 @@ cmd_dtb() {
 	if [[ -n "$fdtoverlay" ]]; then dtb_args+=(--fdtoverlay "$fdtoverlay"); fi
 	if [[ -n "$stock_dir" ]]; then dtb_args+=(--stock-summary "$stock_dir/stock-summary.json"); fi
 	if [[ -n "$stock_dtbo" ]]; then dtb_args+=(--stock-dtbo "$stock_dtbo"); fi
-	if [[ "$enable_psci_cpuidle" -eq 1 ]]; then dtb_args+=(--enable-psci-cpuidle); fi
+	if [[ "$enable_psci_cpuidle" -eq 1 ]]; then
+		dtb_args+=(--enable-psci-cpuidle)
+	else
+		dtb_args+=(--disable-psci-cpuidle)
+	fi
 	if [[ -n "$cpuidle_apss_param" ]]; then dtb_args+=(--cpuidle-apss-param "$cpuidle_apss_param"); fi
 	python3 -B "${dtb_args[@]}" "${extra_args[@]}"
 }

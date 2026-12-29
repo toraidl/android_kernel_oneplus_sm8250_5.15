@@ -145,6 +145,8 @@ class BuildDtbTests(unittest.TestCase):
                 self.assertEqual(rep["project_id"], pid)
                 self.assertEqual(rep["target"], spec["board"])
                 self.assertEqual(rep["out_dtb_metadata"], spec["metadata"])
+                self.assertTrue(rep["psci_cpuidle"]["enabled"])
+                self.assertEqual(rep["psci_cpuidle"]["apss_off_param"], "0x4100c244")
                 self.assertTrue(out_dtb.is_file())
                 pp_dts = out_dtb.with_suffix(".pp.dts").read_text(encoding="utf-8")
                 self.assertIn('compatible = "qcom,tee-shared-memory-bridge";', pp_dts)
@@ -197,7 +199,7 @@ class BuildDtbTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_dtb.resolve_target(project_id=20801)
 
-    def test_build_psci_cpuidle_opt_in_passes_gate(self) -> None:
+    def test_build_psci_cpuidle_default_and_opt_out_passes_gate(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
             for pid in (20061, 19811, 21619):
@@ -211,6 +213,17 @@ class BuildDtbTests(unittest.TestCase):
                 )
                 self.assertTrue(rep["psci_cpuidle"]["enabled"])
                 self.assertEqual(rep["psci_cpuidle"]["apss_off_param"], "0x4100c244")
+
+                out_off = tmp_dir / f"kona-v2.1-{pid}-nocpuidle.dtb"
+                rep_off = build_dtb.build_dtb(
+                    project_id=pid,
+                    out_dtb=out_off,
+                    dtc_bin=self.dtc,
+                    enable_psci_cpuidle=False,
+                )
+                self.assertFalse(rep_off["psci_cpuidle"]["enabled"])
+                self.assertNotIn("apss_off_param", rep_off["psci_cpuidle"])
+                self.assertNotEqual(out_dtb.read_bytes(), out_off.read_bytes())
 
 
 if __name__ == "__main__":

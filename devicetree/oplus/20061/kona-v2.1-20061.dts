@@ -7,7 +7,7 @@
 #include "kona-20061.dtsi"
 #include "../../qcom/kona-515-sync-state.dtsi"
 #include "kona-20061-515-fixups.dtsi"
-#ifdef SM8250_ENABLE_PSCI_CPUIDLE
+#ifndef SM8250_DISABLE_PSCI_CPUIDLE
 #include "../../qcom/optional/psci-cpuidle.dtsi"
 #endif
 

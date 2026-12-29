@@ -195,7 +195,7 @@ def build_dtb(
     cpp_bin: str | None = None,
     fdtoverlay_bin: str | None = None,
     stock_dtbo: Path | None = None,
-    enable_psci_cpuidle: bool = False,
+    enable_psci_cpuidle: bool = True,
     cpuidle_apss_param: int | None = None,
     disable_gpu_coresight: bool = False,
     kernel_config: Path | None = None,
@@ -263,6 +263,8 @@ def build_dtb(
         )
         cpp_cmd.append("-DSM8250_ENABLE_PSCI_CPUIDLE")
         cpp_cmd.append(f"-DSM8250_CPUIDLE_APSS_PARAM=0x{apss_val:08x}")
+    else:
+        cpp_cmd.append("-DSM8250_DISABLE_PSCI_CPUIDLE")
     if disable_gpu_coresight:
         cpp_cmd.append("-DSM8250_DISABLE_GPU_CORESIGHT")
     cpp_cmd.extend([str(dts_entry), "-o", str(pp_dts)])
@@ -364,7 +366,20 @@ def main() -> None:
     ap.add_argument("--stock-summary", type=Path, help="select and verify the board's stock DTBO")
     ap.add_argument("--stock-dtbo", type=Path, help="optional stock DTBO for fdtoverlay verification")
     ap.add_argument("--kdir", type=Path, help="optional core build O= directory for scripts/dtc lookup")
-    ap.add_argument("--enable-psci-cpuidle", action="store_true")
+    psci_group = ap.add_mutually_exclusive_group()
+    psci_group.add_argument(
+        "--enable-psci-cpuidle",
+        dest="enable_psci_cpuidle",
+        action="store_true",
+        default=True,
+        help="enable PSCI cpuidle + hierarchical domain-idle-states (default)",
+    )
+    psci_group.add_argument(
+        "--disable-psci-cpuidle",
+        dest="enable_psci_cpuidle",
+        action="store_false",
+        help="opt out of PSCI cpuidle (debug/bisect only)",
+    )
     ap.add_argument("--cpuidle-apss-param", type=str, default=None)
     ap.add_argument("--disable-gpu-coresight", action="store_true")
     ap.add_argument("--kernel-config", type=Path)

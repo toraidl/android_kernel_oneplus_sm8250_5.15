@@ -35,7 +35,7 @@ class BuildShellTests(unittest.TestCase):
             subprocess.run(command, check=True)
             self.assertIn(b"test-shared-include", out.read_bytes())
             original = out.read_bytes()
-            subprocess.run(command + ["EXTRA_CPPFLAGS=-DSM8250_ENABLE_PSCI_CPUIDLE"], check=True)
+            subprocess.run(command + ["EXTRA_CPPFLAGS=-DSM8250_DISABLE_PSCI_CPUIDLE"], check=True)
             self.assertNotEqual(out.read_bytes(), original)
 
     def run_pack(self, *args: str) -> subprocess.CompletedProcess[str]:

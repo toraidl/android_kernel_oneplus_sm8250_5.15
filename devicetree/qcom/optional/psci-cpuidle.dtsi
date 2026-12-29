@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Opt-in Linux 5.15 PSCI cpuidle + hierarchical domain-idle-states for SM8250.
- * Enable via -DSM8250_ENABLE_PSCI_CPUIDLE (and optional
- * -DSM8250_CPUIDLE_APSS_PARAM=0x...).
+ * Linux 5.15 PSCI cpuidle + hierarchical domain-idle-states for SM8250.
+ * Enabled by default across all SM8250 targets (override APSS param via
+ * -DSM8250_CPUIDLE_APSS_PARAM=0x..., or opt out for bisecting via
+ * -DSM8250_DISABLE_PSCI_CPUIDLE).
  */
 
 #ifndef SM8250_CPUIDLE_APSS_PARAM

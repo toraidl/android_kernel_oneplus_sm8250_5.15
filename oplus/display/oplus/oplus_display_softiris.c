@@ -51,16 +51,25 @@ static int oplus_softiris_wait_vsync(struct dsi_display *display)
 {
 	struct drm_encoder *drm_enc;
 	struct drm_crtc *crtc;
+	int ret;
 
 	if (!display || !display->bridge)
 		return -ENOLINK;
 
-	drm_enc = display->bridge->base.encoder;
-	if (!drm_enc || !drm_enc->crtc)
+	drm_enc = READ_ONCE(display->bridge->base.encoder);
+	if (!drm_enc)
 		return -ENOLINK;
 
-	crtc = drm_enc->crtc;
+	crtc = READ_ONCE(drm_enc->crtc);
+	if (!crtc)
+		return -ENOLINK;
+
+	ret = drm_crtc_vblank_get(crtc);
+	if (ret)
+		return -ENOLINK;
+
 	drm_wait_one_vblank(crtc->dev, drm_crtc_index(crtc));
+	drm_crtc_vblank_put(crtc);
 
 	return 0;
 }

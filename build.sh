@@ -522,7 +522,7 @@ cmd_modules() {
 		KDIR="$kdir" \
 		OPLUS_TARGET="$target" OPLUS_PROJECT_ID="$project_id" \
 		OPLUS_FEATURE_KMSG_WB="${OPLUS_FEATURE_KMSG_WB:-yes}" \
-		OPLUS_FEATURE_HYBRIDSWAP="${OPLUS_FEATURE_HYBRIDSWAP:-no}" \
+		OPLUS_FEATURE_HYBRIDSWAP="${OPLUS_FEATURE_HYBRIDSWAP:-yes}" \
 		OPLUS_MODULES="$normalized_modules" print-subdirs)"
 	local subdir_arr=()
 	read -r -a subdir_arr <<< "$resolved_subdirs"
@@ -589,7 +589,7 @@ EOF
 		KDIR="$kdir" CORE_SRC="$ROOT_DIR" OUT_MODS="$artifacts" \
 		OPLUS_TARGET="$target" OPLUS_PROJECT_ID="$project_id" \
 		OPLUS_FEATURE_KMSG_WB="${OPLUS_FEATURE_KMSG_WB:-yes}" \
-		OPLUS_FEATURE_HYBRIDSWAP="${OPLUS_FEATURE_HYBRIDSWAP:-no}" \
+		OPLUS_FEATURE_HYBRIDSWAP="${OPLUS_FEATURE_HYBRIDSWAP:-yes}" \
 		OPLUS_MODULES="${subdir_arr[*]}" \
 		EXTRA_SYMVERS="$extra_symvers_joined" \
 		ARCH=arm64 LLVM=1 LLVM_IAS=1 \

@@ -25,7 +25,7 @@ include $(BOARD_DIR)/board.mk
 OPLUS_FEATURE_SELINUX_ENFORCING ?= yes
 OPLUS_FEATURE_KSU               ?= no
 OPLUS_FEATURE_KMSG_WB           ?= yes
-OPLUS_FEATURE_HYBRIDSWAP        ?= no
+OPLUS_FEATURE_HYBRIDSWAP        ?= yes
 
 # Touch controller family
 OPLUS_FEATURE_TOUCH_SYNA        ?= yes

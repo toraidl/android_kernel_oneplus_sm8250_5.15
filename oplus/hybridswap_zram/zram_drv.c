@@ -53,6 +53,7 @@ static DEFINE_MUTEX(zram_index_mutex);
 
 static int zram_major;
 static const char *default_compressor = "lzo-rle";
+static bool prefer_zstdn = true;
 
 static unsigned int num_devices = ZRAM_TYPE_MAX;
 
@@ -974,6 +975,12 @@ static ssize_t comp_algorithm_store(struct device *dev,
 	sz = strlen(compressor);
 	if (sz > 0 && compressor[sz - 1] == '\n')
 		compressor[sz - 1] = 0x00;
+
+	if (prefer_zstdn && !strcmp(compressor, "zstd") &&
+	    crypto_has_comp("zstdn", 0, 0) == 1) {
+		strscpy(compressor, "zstdn", sizeof(compressor));
+		pr_info("Upgrading zram comp_algorithm zstd -> zstdn\n");
+	}
 
 	if (!zcomp_available_algorithm(compressor))
 		return -EINVAL;
@@ -2256,6 +2263,9 @@ module_exit(zram_exit);
 
 module_param(num_devices, uint, 0);
 MODULE_PARM_DESC(num_devices, "Number of pre-created zram devices");
+module_param(prefer_zstdn, bool, 0644);
+MODULE_PARM_DESC(prefer_zstdn,
+		 "Upgrade zstd comp_algorithm requests to zstdn when crypto_zstdn is available");
 
 MODULE_LICENSE("Dual BSD/GPL");
 MODULE_AUTHOR("Nitin Gupta <ngupta@vflare.org>");

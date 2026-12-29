@@ -206,15 +206,7 @@ class NativeModulesTests(unittest.TestCase):
 
     def test_repo_boards_resolve_hybridswap_and_zram_opt(self) -> None:
         for target in ("findx3", "kebab"):
-            stock_boot = module_manifest.resolve_board_modules(REPO_ROOT, target, "boot")
-            self.assertEqual(stock_boot["issues"], [])
-            self.assertIn("zram.ko", stock_boot["modules"])
-            self.assertNotIn("oplus_bsp_hybridswap_zram.ko", stock_boot["modules"])
-
-            hyb_boot = module_manifest.resolve_board_modules(
-                REPO_ROOT, target, "boot",
-                feature_overrides={"OPLUS_FEATURE_HYBRIDSWAP": "yes"},
-            )
+            hyb_boot = module_manifest.resolve_board_modules(REPO_ROOT, target, "boot")
             self.assertEqual(hyb_boot["issues"], [])
             self.assertNotIn("zram.ko", hyb_boot["modules"])
             self.assertIn("oplus_bsp_hybridswap_zram.ko", hyb_boot["modules"])
@@ -227,8 +219,18 @@ class NativeModulesTests(unittest.TestCase):
                 hyb_boot["modules"].index("oplus_bsp_hybridswap_zram.ko"),
             )
 
+            stock_boot = module_manifest.resolve_board_modules(
+                REPO_ROOT, target, "boot",
+                feature_overrides={"OPLUS_FEATURE_HYBRIDSWAP": "no"},
+            )
+            self.assertEqual(stock_boot["issues"], [])
+            self.assertIn("zram.ko", stock_boot["modules"])
+            self.assertNotIn("oplus_bsp_hybridswap_zram.ko", stock_boot["modules"])
+
             vendor = module_manifest.resolve_board_modules(REPO_ROOT, target, "vendor")
             self.assertEqual(vendor["issues"], [])
+            self.assertIn("oplus_bsp_hybridswap_zram.ko", vendor["modules"])
+            self.assertNotIn("zram.ko", vendor["modules"])
             self.assertIn("oplus_bsp_zram_opt.ko", vendor["modules"])
             self.assertLess(
                 vendor["modules"].index("oplus_bsp_mm_osvelte.ko"),

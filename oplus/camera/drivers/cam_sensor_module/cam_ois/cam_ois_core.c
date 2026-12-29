@@ -21,12 +21,29 @@
 extern bool chip_version_old;
 #endif
 
+#ifdef OPLUS_FEATURE_CAMERA_COMMON
+static bool cam_ois_is_lc898(const char *name)
+{
+	const char *p;
+
+	if (!name)
+		return false;
+
+	for (p = name; *p; p++) {
+		if (!strncasecmp(p, "lc898", 5))
+			return true;
+	}
+	return false;
+}
+#endif
+
 #ifdef ENABLE_OIS_DELAY_POWER_DOWN
 
 int ois_power_down_thread(void *arg)
 {
 	int rc = 0;
 	int i;
+	bool should_exit = false;
 	struct cam_ois_ctrl_t *o_ctrl = (struct cam_ois_ctrl_t *)arg;
 	struct cam_ois_soc_private *soc_private;
 	struct cam_sensor_power_ctrl_t *power_info;
@@ -39,76 +56,118 @@ int ois_power_down_thread(void *arg)
 	soc_private = (struct cam_ois_soc_private *)o_ctrl->soc_info.soc_private;
 	if (!soc_private) {
 		CAM_ERR(CAM_OIS, "failed:soc_private %pK", soc_private);
+		mutex_lock(&(o_ctrl->ois_power_down_mutex));
+		o_ctrl->ois_power_down_thread_state =
+			CAM_OIS_POWER_DOWN_THREAD_STOPPED;
+		mutex_unlock(&(o_ctrl->ois_power_down_mutex));
 		return -EINVAL;
 	}
-	else{
-		power_info  = &soc_private->power_info;
-		if (!power_info){
-			CAM_ERR(CAM_OIS, "failed: o_ctrl %pK, power_info %pK", o_ctrl, power_info);
-			return -EINVAL;
-		}
-	}
+	power_info = &soc_private->power_info;
 
 	mutex_lock(&(o_ctrl->ois_power_down_mutex));
 	o_ctrl->ois_power_down_thread_state = CAM_OIS_POWER_DOWN_THREAD_RUNNING;
 	mutex_unlock(&(o_ctrl->ois_power_down_mutex));
 
-	for (i = 0; i < (OIS_POWER_DOWN_DELAY/50); i++) {
-#ifdef OPLUS_FEATURE_CAMERA_COMMON
-		if (o_ctrl->ois_power_state == CAM_OIS_POWER_OFF) {
-			CAM_WARN(CAM_OIS, "ois type=%d has powered down", o_ctrl->ois_type);
+	for (i = 0; i < (OIS_POWER_DOWN_DELAY / 50); i++) {
+		mutex_lock(&(o_ctrl->ois_power_down_mutex));
+		should_exit = o_ctrl->ois_power_down_thread_exit ||
+			(o_ctrl->ois_power_state == CAM_OIS_POWER_OFF);
+		mutex_unlock(&(o_ctrl->ois_power_down_mutex));
+		if (should_exit)
 			break;
-		}
-		if(!IsOISReady(o_ctrl)){
-			CAM_ERR(CAM_OIS, "ois type=%d, is not ready!", o_ctrl->ois_type);
-			break;
-		}
-#endif
-		msleep(50);// sleep 50ms every time, and sleep OIS_POWER_DOWN_DELAY/50 times.
+
+		msleep(50);
 
 		mutex_lock(&(o_ctrl->ois_power_down_mutex));
-		if (o_ctrl->ois_power_down_thread_exit) {
-			mutex_unlock(&(o_ctrl->ois_power_down_mutex));
-			break;
-		}
+		should_exit = o_ctrl->ois_power_down_thread_exit ||
+			(o_ctrl->ois_power_state == CAM_OIS_POWER_OFF);
 		mutex_unlock(&(o_ctrl->ois_power_down_mutex));
+		if (should_exit)
+			break;
 	}
 
+	/*
+	 * Serialize OIS disable and power-down with cam_ois_driver_cmd() using
+	 * the canonical lock order: ois_mutex -> ois_power_down_mutex -> do_ioctl_ois.
+	 */
+	mutex_lock(&(o_ctrl->ois_mutex));
 	mutex_lock(&(o_ctrl->ois_power_down_mutex));
-	if ((!o_ctrl->ois_power_down_thread_exit) && (o_ctrl->ois_power_state == CAM_OIS_POWER_ON)) {
+	if ((!o_ctrl->ois_power_down_thread_exit) &&
+	    (o_ctrl->ois_power_state == CAM_OIS_POWER_ON)) {
 		cam_set_ois_disable(o_ctrl);
 		rc = cam_ois_power_down(o_ctrl);
-		if (!rc){
+		if (!rc) {
 			kfree(power_info->power_setting);
 			kfree(power_info->power_down_setting);
 			power_info->power_setting = NULL;
 			power_info->power_down_setting = NULL;
 			power_info->power_down_setting_size = 0;
 			power_info->power_setting_size = 0;
-			CAM_INFO(CAM_OIS, "ois type=%d,cam_ois_power_down successfully",o_ctrl->ois_type);
+			CAM_INFO(CAM_OIS, "ois type=%d,cam_ois_power_down successfully",
+				o_ctrl->ois_type);
 		} else {
-			CAM_ERR(CAM_OIS, "ois type=%d,cam_ois_power_down failed",o_ctrl->ois_type);
+			CAM_ERR(CAM_OIS, "ois type=%d,cam_ois_power_down failed",
+				o_ctrl->ois_type);
 		}
 		o_ctrl->ois_power_state = CAM_OIS_POWER_OFF;
 #ifdef OPLUS_FEATURE_CAMERA_COMMON
-		if(o_ctrl->cam_ois_download_fw_in_advance)
-		{
+		if (o_ctrl->cam_ois_download_fw_in_advance) {
 			mutex_lock(&(o_ctrl->do_ioctl_ois));
 			o_ctrl->ois_downloadfw_thread = NULL;
 			o_ctrl->ois_download_fw_done = CAM_OIS_FW_NOT_DOWNLOAD;
 			o_ctrl->ois_fd_have_close_state = CAM_OIS_IS_CLOSE;
 			mutex_unlock(&(o_ctrl->do_ioctl_ois));
-			CAM_INFO(CAM_OIS, "ois type=%d,cam_ois_power_down,so reset state",o_ctrl->ois_type);
+			CAM_INFO(CAM_OIS, "ois type=%d,cam_ois_power_down,so reset state",
+				o_ctrl->ois_type);
 		}
 #endif
-
 	} else {
-		CAM_INFO(CAM_OIS, "ois type=%d,No need to do power down, ois_power_down_thread_exit %d, ois_power_state %d",o_ctrl->ois_type, o_ctrl->ois_power_down_thread_exit, o_ctrl->ois_power_state);
+		CAM_INFO(CAM_OIS,
+			"ois type=%d,No need to do power down, ois_power_down_thread_exit %d, ois_power_state %d",
+			o_ctrl->ois_type, o_ctrl->ois_power_down_thread_exit,
+			o_ctrl->ois_power_state);
 	}
 	o_ctrl->ois_power_down_thread_state = CAM_OIS_POWER_DOWN_THREAD_STOPPED;
 	mutex_unlock(&(o_ctrl->ois_power_down_mutex));
+	mutex_unlock(&(o_ctrl->ois_mutex));
 
 	return rc;
+}
+
+static void cam_ois_schedule_delay_power_down(struct cam_ois_ctrl_t *o_ctrl)
+{
+	struct task_struct *pd_thread;
+
+	mutex_lock(&(o_ctrl->ois_power_down_mutex));
+	if (o_ctrl->ois_power_state == CAM_OIS_POWER_ON &&
+	    o_ctrl->ois_power_down_thread_state == CAM_OIS_POWER_DOWN_THREAD_STOPPED) {
+		o_ctrl->ois_power_down_thread_exit = false;
+		o_ctrl->ois_power_down_thread_state = CAM_OIS_POWER_DOWN_THREAD_RUNNING;
+		pd_thread = kthread_run(ois_power_down_thread, o_ctrl,
+					"ois_power_down_thread");
+		if (IS_ERR(pd_thread)) {
+			o_ctrl->ois_power_down_thread_state =
+				CAM_OIS_POWER_DOWN_THREAD_STOPPED;
+			CAM_ERR(CAM_OIS,
+				"ois type=%d,failed to create ois_power_down_thread: %ld",
+				o_ctrl->ois_type, PTR_ERR(pd_thread));
+		} else {
+			CAM_INFO(CAM_OIS, "ois type=%d,ois_power_down_thread created",
+				o_ctrl->ois_type);
+		}
+	} else if (o_ctrl->ois_power_state == CAM_OIS_POWER_ON &&
+		   o_ctrl->ois_power_down_thread_state == CAM_OIS_POWER_DOWN_THREAD_RUNNING) {
+		o_ctrl->ois_power_down_thread_exit = false;
+		CAM_INFO(CAM_OIS,
+			"ois type=%d,re-armed running ois_power_down_thread",
+			o_ctrl->ois_type);
+	} else {
+		CAM_INFO(CAM_OIS,
+			"ois type=%d,no need to create ois_power_down_thread, ois_power_state %d, ois_power_down_thread_state %d",
+			o_ctrl->ois_type, o_ctrl->ois_power_state,
+			o_ctrl->ois_power_down_thread_state);
+	}
+	mutex_unlock(&(o_ctrl->ois_power_down_mutex));
 }
 #endif
 
@@ -783,6 +842,7 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 					"Received power settings buffer");
 #ifdef ENABLE_OIS_DELAY_POWER_DOWN
 				mutex_lock(&(o_ctrl->ois_power_down_mutex));
+				o_ctrl->ois_power_down_thread_exit = true;
 				if (o_ctrl->ois_power_state == CAM_OIS_POWER_OFF){
 					rc = cam_sensor_update_power_settings(
 						cmd_buf,
@@ -932,8 +992,8 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 #endif
 		if (o_ctrl->ois_fw_flag) {
 			CAM_DBG(CAM_OIS, "read ois_name %s", o_ctrl->ois_name);
-			if (strstr(o_ctrl->ois_name, "lc898")) {
 #ifdef OPLUS_FEATURE_CAMERA_COMMON
+			if (cam_ois_is_lc898(o_ctrl->ois_name)) {
 				o_ctrl->ois_module_vendor = (o_ctrl->opcode.pheripheral & 0xFF00) >> 8;
 				o_ctrl->ois_actuator_vendor = o_ctrl->opcode.pheripheral & 0xFF;
 				if(o_ctrl->cam_ois_download_fw_in_advance)
@@ -973,10 +1033,12 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 						o_ctrl->ois_download_fw_done = CAM_OIS_FW_DOWNLOAD_DONE;
 					mutex_unlock(&(o_ctrl->do_ioctl_ois));
 				}
-#endif
 			} else {
 				rc = cam_ois_fw_download(o_ctrl);
 			}
+#else
+			rc = cam_ois_fw_download(o_ctrl);
+#endif
 
 			if (rc) {
 				CAM_ERR(CAM_OIS, "Failed OIS FW Download");
@@ -1358,15 +1420,7 @@ void cam_ois_shutdown(struct cam_ois_ctrl_t *o_ctrl)
 
 	if (o_ctrl->cam_ois_state >= CAM_OIS_CONFIG) {
 #ifdef ENABLE_OIS_DELAY_POWER_DOWN
-		mutex_lock(&(o_ctrl->ois_power_down_mutex));
-		if (o_ctrl->ois_power_state == CAM_OIS_POWER_ON && o_ctrl->ois_power_down_thread_state == CAM_OIS_POWER_DOWN_THREAD_STOPPED) {
-			o_ctrl->ois_power_down_thread_exit = false;
-			kthread_run(ois_power_down_thread, o_ctrl, "ois_power_down_thread");
-			CAM_INFO(CAM_OIS, "ois type=%d,ois_power_down_thread created",o_ctrl->ois_type);
-		} else {
-			CAM_INFO(CAM_OIS, "ois type=%d,no need to create ois_power_down_thread, ois_power_state %d, ois_power_down_thread_state %d",o_ctrl->ois_type, o_ctrl->ois_power_state, o_ctrl->ois_power_down_thread_state);
-		}
-		mutex_unlock(&(o_ctrl->ois_power_down_mutex));
+		cam_ois_schedule_delay_power_down(o_ctrl);
 #else
 		rc = cam_ois_power_down(o_ctrl);
 #endif
@@ -1549,15 +1603,7 @@ int cam_ois_driver_cmd(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 			OISControl(o_ctrl);
 #endif
 #ifdef ENABLE_OIS_DELAY_POWER_DOWN
-			mutex_lock(&(o_ctrl->ois_power_down_mutex));
-			if (o_ctrl->ois_power_state == CAM_OIS_POWER_ON && o_ctrl->ois_power_down_thread_state == CAM_OIS_POWER_DOWN_THREAD_STOPPED) {
-				o_ctrl->ois_power_down_thread_exit = false;
-				kthread_run(ois_power_down_thread, o_ctrl, "ois_power_down_thread");
-				CAM_INFO(CAM_OIS, "ois type=%d,ois_power_down_thread created",o_ctrl->ois_type);
-			} else {
-				CAM_INFO(CAM_OIS, "ois type=%d,no need to create ois_power_down_thread, ois_power_state %d, ois_power_down_thread_state %d",o_ctrl->ois_type, o_ctrl->ois_power_state, o_ctrl->ois_power_down_thread_state);
-			}
-			mutex_unlock(&(o_ctrl->ois_power_down_mutex));
+			cam_ois_schedule_delay_power_down(o_ctrl);
 #else
 			rc = cam_ois_power_down(o_ctrl);
 #endif

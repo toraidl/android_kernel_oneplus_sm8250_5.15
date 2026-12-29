@@ -47,7 +47,7 @@ void cam_ois_driver_soc_init_oem(struct cam_ois_ctrl_t *o_ctrl, struct device_no
 	if (ret) {
 		CAM_DBG(CAM_OIS, "get ois,name failed rc:%d, set default value to %s", ret, o_ctrl->ois_name);
 	} else {
-		memcpy(o_ctrl->ois_name, p, sizeof(o_ctrl->ois_name));
+		strscpy(o_ctrl->ois_name, p, sizeof(o_ctrl->ois_name));
 		CAM_INFO(CAM_OIS, "read ois,name success, value:%s", o_ctrl->ois_name);
 	}
 

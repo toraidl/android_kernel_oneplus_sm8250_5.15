@@ -4152,22 +4152,39 @@ void cam_ois_do_power_down(struct cam_ois_ctrl_t *o_ctrl)
 
 void cam_set_ois_disable(struct cam_ois_ctrl_t *o_ctrl)
 {
-	if(strstr(o_ctrl->ois_name, "129"))
-	{
-		RamWrite32A(0xF016, 0x00000000 );
-		IsOISReady(o_ctrl);
-		CAM_INFO(CAM_OIS, "set 0xF016 0x00000000");
+	if (!o_ctrl)
+		return;
 
-		RamWrite32A(0xF01C, 0x00000000 );
-		IsOISReady(o_ctrl);
-		CAM_INFO(CAM_OIS, "set 0xF01C 0x00000000");
-
-		RamWrite32A(0xF012, 0x00000000 );
-		IsOISReady(o_ctrl);
-		CAM_INFO(CAM_OIS, "set 0xF012 0x00000000");
-
+	if (strstr(o_ctrl->ois_name, "129")) {
+		if (RamWrite32A_oneplus(o_ctrl, 0xF016, 0x00000000) == 0) {
+			IsOISReady(o_ctrl);
+			CAM_INFO(CAM_OIS, "set 0xF016 0x00000000");
+		}
+		if (RamWrite32A_oneplus(o_ctrl, 0xF01C, 0x00000000) == 0) {
+			IsOISReady(o_ctrl);
+			CAM_INFO(CAM_OIS, "set 0xF01C 0x00000000");
+		}
+		if (RamWrite32A_oneplus(o_ctrl, 0xF012, 0x00000000) == 0) {
+			IsOISReady(o_ctrl);
+			CAM_INFO(CAM_OIS, "set 0xF012 0x00000000");
+		}
+	} else if (strstr(o_ctrl->ois_name, "124") ||
+		   strstr(o_ctrl->ois_name, "128")) {
+		/*
+		 * Center lens and disable OIS/servo cleanly before cutting
+		 * VAF/BOB power so the lens does not slam into mechanical stops.
+		 */
+		if (RamWrite32A_oneplus(o_ctrl, 0xF012, 0x00000000) == 0) {
+			IsOISReady(o_ctrl);
+			CAM_INFO(CAM_OIS, "ois %s disable OIS (0xF012=0)",
+				o_ctrl->ois_name);
+		}
+		if (RamWrite32A_oneplus(o_ctrl, 0xF010, 0x00000000) == 0) {
+			IsOISReady(o_ctrl);
+			CAM_INFO(CAM_OIS, "ois %s disable servo (0xF010=0)",
+				o_ctrl->ois_name);
+		}
 	}
-
 }
 
 /****************************   Rohm FW  function    ********************************/

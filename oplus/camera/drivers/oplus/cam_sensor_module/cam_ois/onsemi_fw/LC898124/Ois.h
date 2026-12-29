@@ -25,7 +25,7 @@
 
 //#define		EEPROM_FULL_ERASE		// E2Prom full erase
 
-#define	SELECT_MODEL		3	// --- select model ---//
+#define	SELECT_MODEL		2	// --- select model ---//
 								// 0 : OnePlus L
 								// 1 : OnePlus L+
 								// 2 : OnePlus W

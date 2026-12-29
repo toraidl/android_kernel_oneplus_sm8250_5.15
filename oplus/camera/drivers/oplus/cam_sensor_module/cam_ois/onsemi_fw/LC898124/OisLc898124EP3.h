@@ -490,9 +490,9 @@
 	#define		SPI_SLV				0x01
 	#define		SPI_SNGL			0x02
 	
-	#define		ACT_SO2821			0x02	// SEMCO SO2821
+	#define		ACT_SO2821			0x00	// SEMCO SO2821
 	#define		ACT_M12337_A1		0x01	// JAHWA M12337
-	#define		ACT_M10239		    0x00	// JAHWA M10239
+	#define		ACT_M10239			0x02	// JAHWA M10239
 	
 	#define		ACT_45DEG			0xff	// dummy
 	

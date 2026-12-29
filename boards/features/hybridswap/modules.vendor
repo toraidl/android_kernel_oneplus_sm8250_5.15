@@ -1,0 +1,3 @@
+# Opt-in HybridSwap ZRAM replacement for vendor_dlkm / vendor module trees.
+# Mutually exclusive with stock zram.ko (enforced by module_manifest.py).
+oplus_bsp_hybridswap_zram.ko

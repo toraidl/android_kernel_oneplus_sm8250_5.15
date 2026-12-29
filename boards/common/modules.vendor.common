@@ -78,6 +78,21 @@ oplus_bsp_waker_identify.ko
 oplus_fdleak_check.ko
 oplus_freeze_debug.ko
 oplus_stability_helper.ko
+oplus_escape.ko
+olc.ko
+kernel_fb.ko
+oplus_mm_kevent.ko
+oplus_mm_kevent_fb.ko
+keyevent_handler.ko
+oplus_bsp_dfr_ubt.ko
+kp_freeze_detect.ko
+last_boot_reason.ko
+oplus_theia.ko
+combkey_monitor.ko
+hung_task_enh.ko
+hung_task_enhance.ko
+shutdown_detect.ko
+msm_show_resume_irq.ko
 
 # OPLUS network DPI, LinkPower & Wi-Fi/network enhancements
 oplus_data_module.ko

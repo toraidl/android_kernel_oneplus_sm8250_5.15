@@ -9,7 +9,7 @@
 
 # Runtime base modules demoted from first-stage ramdisk for 0-boot-KO kernels
 # (safe no-op if already built-in or loaded in first-stage ramdisk).
-service sm8250_runtime_base_modules /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/modules/5.15 zsmalloc zram touchpanel_common_driver haptic_feedback aw8697 oplus_hans sensors_ssc sm8250_cdsp_boot msm-vidc
+service sm8250_runtime_base_modules /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/modules/5.15 zsmalloc oplus_bsp_hybridswap_zram zram touchpanel_common_driver haptic_feedback aw8697 oplus_hans sensors_ssc sm8250_cdsp_boot msm-vidc
     disabled
     oneshot
     seclabel u:r:vendor_modprobe:s0
@@ -35,6 +35,11 @@ service sm8250_oplus_net_modules /vendor/bin/vendor_modprobe.sh -a -d /vendor/li
 
 # OPLUS memory reclaim, CPUFreq/EAS chain & DFR diagnostics
 service sm8250_oplus_opt_modules /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/modules/5.15 oplus_bsp_kshrink_slabd oplus_bsp_mapped_protect oplus_bsp_kshrink_lruvecd oplus_bsp_pcppages_opt oplus_bsp_abort_mm_opt oplus_bsp_proactive_compact oplus_bsp_uxmem_opt oplus_bsp_look_around oplus_bsp_eas_opt oplus_omrg cpufreq_bouncing cpufreq_effiency cpufreq_health cpufreq_uag oplus_bsp_waker_identify oplus_fdleak_check oplus_freeze_debug oplus_stability_helper
+    disabled
+    oneshot
+    seclabel u:r:vendor_modprobe:s0
+
+service sm8250_oplus_dfr_modules /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/modules/5.15 oplus_escape olc kernel_fb oplus_mm_kevent oplus_mm_kevent_fb keyevent_handler oplus_bsp_dfr_ubt kp_freeze_detect last_boot_reason oplus_theia combkey_monitor hung_task_enh hung_task_enhance shutdown_detect msm_show_resume_irq
     disabled
     oneshot
     seclabel u:r:vendor_modprobe:s0
@@ -89,6 +94,7 @@ on post-fs
     exec_start sm8250_input_modules
     exec_start sm8250_oplus_net_modules
     exec_start sm8250_oplus_opt_modules
+    exec_start sm8250_oplus_dfr_modules
     exec_start sm8250_cnss_modules
     exec_start sm8250_modem_esoc
     # MHI must be registered before ESOC_PWR_ON enumerates 0002:01:00.0.

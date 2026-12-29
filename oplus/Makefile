@@ -48,6 +48,8 @@ DEFAULT_OPLUS_SUBDIRS += hans
 
 DEFAULT_OPLUS_SUBDIRS += cmdline_parser
 
+DEFAULT_OPLUS_SUBDIRS += oplus_project
+
 DEFAULT_OPLUS_SUBDIRS += fw_update
 
 DEFAULT_OPLUS_SUBDIRS += horae_shell_temp
@@ -161,6 +163,34 @@ DEFAULT_OPLUS_SUBDIRS += fdleak_check
 DEFAULT_OPLUS_SUBDIRS += freeze_debug
 
 DEFAULT_OPLUS_SUBDIRS += stability_helper
+
+DEFAULT_OPLUS_SUBDIRS += oplus_escape
+
+DEFAULT_OPLUS_SUBDIRS += olc
+
+DEFAULT_OPLUS_SUBDIRS += kernel_fb
+
+DEFAULT_OPLUS_SUBDIRS += mm_kevent
+
+DEFAULT_OPLUS_SUBDIRS += keyevent_handler
+
+DEFAULT_OPLUS_SUBDIRS += dfr_ubt
+
+DEFAULT_OPLUS_SUBDIRS += kp_freeze_detect
+
+DEFAULT_OPLUS_SUBDIRS += last_boot_reason
+
+DEFAULT_OPLUS_SUBDIRS += theia
+
+DEFAULT_OPLUS_SUBDIRS += combkey_monitor
+
+DEFAULT_OPLUS_SUBDIRS += hung_task_enh
+
+DEFAULT_OPLUS_SUBDIRS += hung_task_enhance
+
+DEFAULT_OPLUS_SUBDIRS += shutdown_detect
+
+DEFAULT_OPLUS_SUBDIRS += msm_show_resume_irq
 
 ifeq ($(OPLUS_FEATURE_HYBRIDSWAP),yes)
 DEFAULT_OPLUS_SUBDIRS += hybridswap_zram

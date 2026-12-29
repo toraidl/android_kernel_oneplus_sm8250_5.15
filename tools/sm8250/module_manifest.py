@@ -22,9 +22,11 @@ MODULE_ROOT = "lib/modules/5.15"
 HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 FEATURE_EXCLUDES: dict[tuple[str, str], tuple[str, ...]] = {
     ("boot", "hybridswap"): ("zram.ko",),
+    ("vendor", "hybridswap"): ("zram.ko",),
 }
 MUTUALLY_EXCLUSIVE_GROUPS: dict[str, tuple[tuple[str, ...], ...]] = {
     "boot": (("zram.ko", "oplus_bsp_hybridswap_zram.ko"),),
+    "vendor": (("zram.ko", "oplus_bsp_hybridswap_zram.ko"),),
 }
 
 

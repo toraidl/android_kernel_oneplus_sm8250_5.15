@@ -220,6 +220,7 @@
 		/* offsets are relative to "mdp_phys + qcom,sde-off */
 
 		qcom,sde-reg-dma-off = <0>;
+		qcom,sde-reg-dma-id = <0>;
 		qcom,sde-reg-dma-version = <0x00010002>;
 		qcom,sde-reg-dma-trigger-off = <0x119c>;
 		qcom,sde-reg-dma-xin-id = <7>;

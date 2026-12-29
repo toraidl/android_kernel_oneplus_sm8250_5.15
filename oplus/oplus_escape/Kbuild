@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# OPLUS Escape Mode (SM8975 donor) for SM8250 5.15.
+# Exposes /proc/escape_mode from DT /chosen/bootargs ("escape_mode=1").
+
+obj-m += oplus_escape.o

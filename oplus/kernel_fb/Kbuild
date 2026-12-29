@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# OPLUS Kernel Feedback (kernel_fb) for SM8250 5.15.
+# Exports fb_kevent_send_to_user, oplus_kevent_fb, and oplus_kevent_fb_str.
+
+ccflags-y += -I$(src)/include
+
+obj-m += kernel_fb.o

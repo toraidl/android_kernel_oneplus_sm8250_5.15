@@ -11,6 +11,7 @@
 #include <linux/platform_device.h>
 #include <linux/phy/phy.h>
 #include <linux/gpio/consumer.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/reset-controller.h>
 #include <linux/interconnect.h>
 #include <linux/phy/phy-qcom-ufs.h>
@@ -1722,15 +1723,33 @@ static int remove_group_qos(struct qos_cpu_group *qcg)
 	return 0;
 }
 
+static bool ufs_qcom_has_device_reset(struct ufs_qcom_host *host)
+{
+	return host->device_reset ||
+	       (host->pctrl && host->dev_reset_assert &&
+		host->dev_reset_deassert);
+}
+
 static void ufs_qcom_device_reset_ctrl(struct ufs_hba *hba, bool asserted)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 
 	/* reset gpio is optional */
-	if (!host->device_reset)
+	if (host->device_reset) {
+		gpiod_set_value_cansleep(host->device_reset, asserted);
 		return;
+	}
 
-	gpiod_set_value_cansleep(host->device_reset, asserted);
+	if (host->pctrl && host->dev_reset_assert && host->dev_reset_deassert) {
+		int ret = pinctrl_select_state(host->pctrl,
+				asserted ? host->dev_reset_assert :
+					   host->dev_reset_deassert);
+		if (ret < 0)
+			ufs_qcom_msg(ERR, hba->dev,
+				     "%s: pinctrl %s failed, err=%d\n",
+				     __func__,
+				     asserted ? "assert" : "deassert", ret);
+	}
 }
 
 static int ufs_qcom_suspend(struct ufs_hba *hba, enum ufs_pm_op pm_op,
@@ -1758,7 +1777,7 @@ static int ufs_qcom_suspend(struct ufs_hba *hba, enum ufs_pm_op pm_op,
 			err = ufs_qcom_unvote_qos_all(hba);
 	}
 
-	if (!err && ufs_qcom_is_link_off(hba) && host->device_reset)
+	if (!err && ufs_qcom_is_link_off(hba) && ufs_qcom_has_device_reset(host))
 		ufs_qcom_device_reset_ctrl(hba, true);
 	else if (err)
 		goto out;
@@ -4595,6 +4614,31 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 		goto out_variant_clear;
 	}
 
+	if (!host->device_reset) {
+		host->pctrl = devm_pinctrl_get(dev);
+		if (IS_ERR(host->pctrl)) {
+			err = PTR_ERR(host->pctrl);
+			host->pctrl = NULL;
+			if (err == -EPROBE_DEFER)
+				goto out_variant_clear;
+			err = 0;
+		} else {
+			struct pinctrl_state *assert_state;
+			struct pinctrl_state *deassert_state;
+
+			assert_state = pinctrl_lookup_state(host->pctrl,
+							    "dev-reset-assert");
+			deassert_state = pinctrl_lookup_state(host->pctrl,
+							      "dev-reset-deassert");
+			if (!IS_ERR(assert_state) && !IS_ERR(deassert_state)) {
+				host->dev_reset_assert = assert_state;
+				host->dev_reset_deassert = deassert_state;
+			} else {
+				host->pctrl = NULL;
+			}
+		}
+	}
+
 	err = ufs_qcom_bus_register(host);
 	if (err)
 		goto out_variant_clear;
@@ -5602,8 +5646,8 @@ static int ufs_qcom_device_reset(struct ufs_hba *hba)
 		ufs_qcom_msg(WARN, hba->dev, "%s: host reset returned %d\n",
 				 __func__, ret);
 
-	/* reset gpio is optional */
-	if (!host->device_reset)
+	/* reset gpio / pinctrl is optional */
+	if (!ufs_qcom_has_device_reset(host))
 		return -EOPNOTSUPP;
 
 	/*

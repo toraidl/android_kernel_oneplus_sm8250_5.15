@@ -687,6 +687,9 @@ struct ufs_qcom_host {
 	struct reset_controller_dev rcdev;
 
 	struct gpio_desc *device_reset;
+	struct pinctrl *pctrl;
+	struct pinctrl_state *dev_reset_assert;
+	struct pinctrl_state *dev_reset_deassert;
 
 	int max_hs_gear;
 	int limit_tx_hs_gear;

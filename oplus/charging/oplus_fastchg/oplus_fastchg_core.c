@@ -511,7 +511,8 @@ static void oplus_monitor_work_fn(struct work_struct *work)
 	oplus_eval_up_limit_locked(&t);
 	oplus_eval_plc_locked(&t);
 	now_allowed = oplus_chg_is_charging_allowed();
-	if (!now_allowed && (g_oplus_chg.sv_active || g_oplus_chg.sv_ing)) {
+	if (!now_allowed && (g_oplus_chg.sv_active || g_oplus_chg.sv_ing ||
+			     g_oplus_chg.sv_dummy_started)) {
 		need_abort = true;
 		abort_reason = g_oplus_chg.plc_bypass_active ? "plc_bypass" :
 			       g_oplus_chg.up_limit_cutoff ? "chg_up_limit" :
@@ -582,6 +583,7 @@ static ssize_t fast_charge_show(struct device *dev,
 {
 	bool vooc_keep = (g_oplus_chg.sv_to_normal || g_oplus_chg.sv_to_warm ||
 			  g_oplus_chg.sv_dummy_started) &&
+			 oplus_chg_is_charging_allowed() &&
 			 (g_oplus_chg.telem.usb_present || g_oplus_chg.sv_transition_keep) &&
 			 (g_oplus_chg.telem.batt_status != POWER_SUPPLY_STATUS_FULL);
 	int fast = (g_oplus_chg.sv_ing || g_oplus_chg.sv_active || vooc_keep ||
@@ -1140,7 +1142,8 @@ static ssize_t chg_up_limit_store(struct device *dev,
 	g_oplus_chg.up_limit_over_cnt = 0;
 	oplus_eval_up_limit_locked(&g_oplus_chg.telem);
 	need_abort = g_oplus_chg.up_limit_cutoff &&
-		     (g_oplus_chg.sv_active || g_oplus_chg.sv_ing);
+		     (g_oplus_chg.sv_active || g_oplus_chg.sv_ing ||
+		      g_oplus_chg.sv_dummy_started);
 	pr_info("oplus_fastchg: chg_up_limit en=%d limit=%d force=%d rechg=%d call=%d cutoff=%d\n",
 		g_oplus_chg.up_limit_enable ? 1 : 0,
 		g_oplus_chg.up_limit_soc,
@@ -1266,7 +1269,8 @@ static ssize_t plc_store(struct device *dev,
 
 	oplus_eval_plc_locked(&g_oplus_chg.telem);
 	need_abort = g_oplus_chg.plc_bypass_active &&
-		     (g_oplus_chg.sv_active || g_oplus_chg.sv_ing);
+		     (g_oplus_chg.sv_active || g_oplus_chg.sv_ing ||
+		      g_oplus_chg.sv_dummy_started);
 	pr_info("oplus_fastchg: plc sw=%d thr=%d call=%d buck=%d status=%d bypass=%d\n",
 		g_oplus_chg.plc_switch ? 1 : 0,
 		g_oplus_chg.plc_soc_thr,

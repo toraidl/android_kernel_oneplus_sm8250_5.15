@@ -230,6 +230,58 @@
 					bias-pull-up;
 				};
 			};
+
+			qupv3_se6_sleep_cts: qupv3_se6_sleep_cts {
+				mux {
+					pins = "gpio16";
+					function = "gpio";
+				};
+
+				config {
+					pins = "gpio16";
+					drive-strength = <2>;
+					bias-disable;
+				};
+			};
+
+			qupv3_se6_sleep_rts: qupv3_se6_sleep_rts {
+				mux {
+					pins = "gpio17";
+					function = "gpio";
+				};
+
+				config {
+					pins = "gpio17";
+					drive-strength = <2>;
+					bias-pull-down;
+				};
+			};
+
+			qupv3_se6_sleep_tx: qupv3_se6_sleep_tx {
+				mux {
+					pins = "gpio18";
+					function = "gpio";
+				};
+
+				config {
+					pins = "gpio18";
+					drive-strength = <2>;
+					bias-pull-up;
+				};
+			};
+
+			qupv3_se6_sleep_rx: qupv3_se6_sleep_rx {
+				mux {
+					pins = "gpio19";
+					function = "gpio";
+				};
+
+				config {
+					pins = "gpio19";
+					drive-strength = <2>;
+					bias-pull-up;
+				};
+			};
 		};
 
 		qupv3_se17_4uart_pins: qupv3_se17_4uart_pins {

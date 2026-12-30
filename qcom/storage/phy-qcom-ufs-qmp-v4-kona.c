@@ -3,6 +3,7 @@
  * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
+#include <linux/of.h>
 #include "phy-qcom-ufs-qmp-v4-kona.h"
 
 #define UFS_PHY_NAME "ufs_phy_qmp_v4_kona"
@@ -275,6 +276,11 @@ static int ufs_qcom_phy_qmp_v4_probe(struct platform_device *pdev)
 	struct ufs_qcom_phy_qmp_v4 *phy;
 	int err = 0;
 
+	if (!of_device_is_compatible(dev->of_node, "qcom,ufs-phy-qmp-v4-kona") &&
+	    !of_machine_is_compatible("qcom,kona") &&
+	    !of_machine_is_compatible("qcom,sm8250"))
+		return -ENODEV;
+
 	phy = devm_kzalloc(dev, sizeof(*phy), GFP_KERNEL);
 	if (!phy) {
 		err = -ENOMEM;
@@ -302,6 +308,7 @@ out:
 
 static const struct of_device_id ufs_qcom_phy_qmp_v4_of_match[] = {
 	{.compatible = "qcom,ufs-phy-qmp-v4-kona"},
+	{.compatible = "qcom,ufs-phy-qmp-v4"},
 	{},
 };
 MODULE_DEVICE_TABLE(of, ufs_qcom_phy_qmp_v4_of_match);

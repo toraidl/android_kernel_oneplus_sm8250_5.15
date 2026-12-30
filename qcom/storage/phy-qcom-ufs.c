@@ -373,6 +373,9 @@ static int ufs_qcom_phy_init_vreg(struct device *dev,
 			}
 			err = 0;
 		}
+		snprintf(prop_name, MAX_PROP_NAME, "%s-always-on", name);
+		vreg->is_always_on = of_property_read_bool(dev->of_node,
+							   prop_name);
 	}
 
 	if (!strcmp(name, "vdda-pll")) {
@@ -462,8 +465,18 @@ static int ufs_qcom_phy_enable_vreg(struct device *dev,
 {
 	int ret = 0;
 
-	if (!vreg || vreg->enabled)
+	if (!vreg)
 		goto out;
+
+	if (vreg->enabled) {
+		if (vreg->is_always_on) {
+			ret = ufs_qcom_phy_cfg_vreg(dev, vreg, true);
+			if (ret)
+				dev_err(dev, "%s: ufs_qcom_phy_cfg_vreg() failed, err=%d\n",
+					__func__, ret);
+		}
+		goto out;
+	}
 
 	ret = ufs_qcom_phy_cfg_vreg(dev, vreg, true);
 	if (ret) {
@@ -567,6 +580,17 @@ static int ufs_qcom_phy_disable_vreg(struct device *dev,
 
 	if (!vreg || !vreg->enabled)
 		goto out;
+
+	if (vreg->is_always_on) {
+		/* voting 0 uA load will keep regulator in LPM mode */
+		ret = regulator_set_load(vreg->reg, 0);
+		if (ret < 0)
+			dev_err(dev, "%s: %s set optimum mode(uA_load=0) failed, err=%d\n",
+				__func__, vreg->name, ret);
+		else
+			ret = 0;
+		goto out;
+	}
 
 	ret = regulator_disable(vreg->reg);
 

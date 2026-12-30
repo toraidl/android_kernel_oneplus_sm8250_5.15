@@ -25,6 +25,7 @@
 #include <linux/fileattr.h>
 #include <linux/fadvise.h>
 #include <linux/iomap.h>
+#include <linux/once.h>
 #include <linux/random.h>
 
 #ifdef CONFIG_F2FS_APPBOOST
@@ -5055,11 +5056,24 @@ static int f2fs_ioc_setproject(struct inode *inode, __u32 projid)
 	kprojid_t kprojid;
 	int err;
 
+	/*
+	 * Legacy 4.19 Android /data partitions formatted without extra_attr /
+	 * project_quota cannot store on-disk project IDs, while Android 11+
+	 * FUSE vold/MediaProvider unconditionally invoke FS_IOC_FSSETXATTR.
+	 * Treat project ID assignment as a no-op on those legacy partitions so
+	 * app external directory creation does not fail with -EOPNOTSUPP.
+	 */
 	if (!f2fs_sb_has_project_quota(sbi)) {
-		if (projid != F2FS_DEF_PROJID)
+		if (projid != F2FS_DEF_PROJID) {
+			if (!f2fs_sb_has_extra_attr(sbi)) {
+				DO_ONCE_SLOW(f2fs_warn, sbi,
+					     "legacy f2fs without extra_attr/project_quota; ignoring project id %u",
+					     projid);
+				return 0;
+			}
 			return -EOPNOTSUPP;
-		else
-			return 0;
+		}
+		return 0;
 	}
 
 	if (!f2fs_has_extra_attr(inode))
@@ -5137,6 +5151,7 @@ int f2fs_fileattr_set(struct user_namespace *mnt_userns,
 		      struct dentry *dentry, struct fileattr *fa)
 {
 	struct inode *inode = d_inode(dentry);
+	struct f2fs_sb_info *sbi = F2FS_I_SB(inode);
 	u32 fsflags = fa->flags, mask = F2FS_SETTABLE_FS_FL;
 	u32 iflags;
 	int err;
@@ -5154,6 +5169,9 @@ int f2fs_fileattr_set(struct user_namespace *mnt_userns,
 	iflags = f2fs_fsflags_to_iflags(fsflags);
 	if (f2fs_mask_flags(inode->i_mode, iflags) != iflags)
 		return -EOPNOTSUPP;
+
+	if (!f2fs_sb_has_project_quota(sbi) && !f2fs_sb_has_extra_attr(sbi))
+		mask &= ~FS_PROJINHERIT_FL;
 
 	err = f2fs_setflags_common(inode, iflags, f2fs_fsflags_to_iflags(mask));
 	if (!err)

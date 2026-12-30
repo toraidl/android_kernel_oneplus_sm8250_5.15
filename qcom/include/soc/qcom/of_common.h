@@ -21,15 +21,22 @@ static inline int of_fdt_get_ddrtype(void)
 	struct device_node *mem_node;
 
 	mem_node = of_find_node_by_path("/memory");
-	if (!mem_node)
-		return -ENOENT;
+	if (mem_node) {
+		ret = of_property_read_u32(mem_node, "ddr_device_type", &ddr_type);
+		of_node_put(mem_node);
+		if (ret == 0)
+			return ddr_type;
+	}
 
-	ret = of_property_read_u32(mem_node, "ddr_device_type", &ddr_type);
-	of_node_put(mem_node);
-	if (ret < 0)
-		return -ENOENT;
+	for_each_node_by_type(mem_node, "memory") {
+		ret = of_property_read_u32(mem_node, "ddr_device_type", &ddr_type);
+		if (ret == 0) {
+			of_node_put(mem_node);
+			return ddr_type;
+		}
+	}
 
-	return ddr_type;
+	return -ENOENT;
 }
 
 #endif

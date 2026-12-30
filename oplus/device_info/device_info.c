@@ -1467,7 +1467,8 @@ out:
 #if !(defined(CONFIG_MTK_PLATFORM) || defined(CONFIG_OPLUS_DEVICE_INFO_MTK_PLATFORM))
 static int __attribute__((__unused__)) init_ddr_type(struct device_info *dev_info)
 {
-	uint32_t ddr_type = DDR_TYPE_LPDDR5;
+	int ddr_type;
+	int ret;
 	struct manufacture_info *info = NULL;
 
 	info = (struct manufacture_info *) kzalloc(sizeof(*info), GFP_KERNEL);
@@ -1483,9 +1484,17 @@ static int __attribute__((__unused__)) init_ddr_type(struct device_info *dev_inf
 		info->version = "DDR4";
 	} else {
 		info->version = "unknown";
+		pr_warn("devinfo: unrecognized or missing ddr_device_type (%d)\n", ddr_type);
 	}
 
-	return register_devinfo("ddr_type", info);
+	ret = register_devinfo("ddr_type", info);
+	if (ret) {
+		kfree(info);
+		return ret;
+	}
+
+	pr_info("devinfo: /proc/devinfo/ddr_type=%s (dt=%d)\n", info->version, ddr_type);
+	return 0;
 }
 
 static int __attribute__((__unused__)) init_ddr_vendor_size(struct device_info *dev_info)
@@ -1583,7 +1592,6 @@ devinfo_probe(struct platform_device *pdev)
 	set_gpios_sleep(dev_info);
 #if !(defined(CONFIG_MTK_PLATFORM) || defined(CONFIG_OPLUS_DEVICE_INFO_MTK_PLATFORM))
 	/*register oplus special node*/
-	init_ddr_type(dev_info);
 	init_ddr_vendor_size(dev_info);
 #endif
 #if (defined(CONFIG_MTK_PLATFORM) || defined(CONFIG_OPLUS_DEVICE_INFO_MTK_PLATFORM))
@@ -1625,6 +1633,10 @@ device_info_init(void)
 	if (!g_parent) {
 		return -ENODEV;
 	}
+
+#if !(defined(CONFIG_MTK_PLATFORM) || defined(CONFIG_OPLUS_DEVICE_INFO_MTK_PLATFORM))
+	init_ddr_type(NULL);
+#endif
 
 	return platform_driver_register(&devinfo_platform_driver);
 }

@@ -712,7 +712,8 @@ cmd_qcom_modules() {
 		echo "error: no QCOM external modules selected" >&2
 		return 2
 	fi
-	if [[ -f "$source_copy/qcom/external_donor.symvers" ]]; then
+	if ! grep -Fxq "CONFIG_SM8250_SOC_DRIVERS=y" "$kdir/.config" && \
+	   [[ -f "$source_copy/qcom/external_donor.symvers" ]]; then
 		extra_symvers_list+=("$source_copy/qcom/external_donor.symvers")
 	fi
 	local extra_symvers_canonical=()

@@ -27,7 +27,11 @@ else
 QCOM_SUBDIRS := $(strip $(DEFAULT_QCOM_SUBDIRS))
 endif
 
+ifeq ($(SM8250_BUILTIN_SOC),y)
+DONOR_SYMVERS :=
+else
 DONOR_SYMVERS := $(wildcard $(CURDIR)/external_donor.symvers)
+endif
 EFFECTIVE_EXTRA_SYMVERS := $(strip $(EXTRA_SYMVERS) $(if $(filter $(DONOR_SYMVERS),$(EXTRA_SYMVERS)),,$(DONOR_SYMVERS)))
 
 .PHONY: all clean print-subdirs $(QCOM_SUBDIRS)

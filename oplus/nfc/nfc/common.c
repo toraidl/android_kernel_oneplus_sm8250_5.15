@@ -444,7 +444,7 @@ long nfc_dev_ioctl(struct file *pfile, unsigned int cmd, unsigned long arg)
 		ret = ese_cold_reset_ioctl(nfc_dev, arg);
 		break;
 	default:
-		pr_err("%s: bad cmd %lu\n", __func__, arg);
+		pr_err("%s: bad cmd 0x%x arg %lu\n", __func__, cmd, arg);
 		ret = -ENOIOCTLCMD;
 	}
 	return ret;

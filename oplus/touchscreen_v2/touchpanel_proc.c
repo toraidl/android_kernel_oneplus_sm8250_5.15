@@ -646,8 +646,14 @@ static ssize_t proc_gesture_control_write(struct file *file,
 				if (ts->health_monitor_support) {
 					ts->monitor_data.bus_not_ready_gesture_write_count++;
 				}
+				wait_event_interruptible_timeout(ts->wait,
+								 ts->bus_ready,
+								 msecs_to_jiffies(ts->irq_need_dev_resume_time));
 			}
-			if (ts->fingerprint_underscreen_support && ts->fp_enable
+			if (!ts->bus_ready) {
+				TP_INFO(ts->tp_index, "%s: bus not ready after wait, skip i2c switch\n",
+					__func__);
+			} else if (ts->fingerprint_underscreen_support && ts->fp_enable
 					&& ts->ts_ops->enable_gesture_mask) {
 				ts->ts_ops->enable_gesture_mask(ts->chip_data,
 								(ts->gesture_enable & 0x01) == 1);
@@ -730,11 +736,20 @@ static ssize_t proc_gesture_control_indep_write(struct file *file, const char __
 		ts->ts_ops->set_gesture_state(ts->chip_data, value);
 	}
 
-	if (ts->sportify_aod_gesture_support &&
-		ts->is_suspended &&
-		!!ts->gesture_enable) {
-		TS_TP_INFO("%s:[SPORITFY AOD enable]set %d gesture\n", __func__, value);
-		ts->ts_ops->mode_switch(ts->chip_data, MODE_GESTURE, true);
+	if (ts->is_suspended && ((ts->gesture_enable & 0x01) == 1)) {
+		if (!ts->bus_ready) {
+			wait_event_interruptible_timeout(ts->wait,
+							 ts->bus_ready,
+							 msecs_to_jiffies(ts->irq_need_dev_resume_time));
+		}
+		if (!ts->bus_ready) {
+			TS_TP_INFO("%s: bus not ready, defer gesture mask 0x%x\n", __func__, value);
+		} else if (ts->sportify_aod_gesture_support) {
+			TS_TP_INFO("%s:[SPORITFY AOD enable]set %d gesture\n", __func__, value);
+			ts->ts_ops->mode_switch(ts->chip_data, MODE_GESTURE, true);
+		} else if (ts->ts_ops->enable_gesture_mask) {
+			ts->ts_ops->enable_gesture_mask(ts->chip_data, 1);
+		}
 	}
 
 	mutex_unlock(&ts->mutex);

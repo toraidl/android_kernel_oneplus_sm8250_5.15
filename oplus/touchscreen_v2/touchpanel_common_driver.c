@@ -921,12 +921,18 @@ static void tp_gesture_handle(struct touchpanel_data *ts)
 			}
 		}
 
+		if (ts->tp_wakelock) {
+			__pm_wakeup_event(ts->tp_wakelock, 1000);
+		}
 		input_report_key(ts->input_dev, KEY_F4, 1);
 		input_sync(ts->input_dev);
 		input_report_key(ts->input_dev, KEY_F4, 0);
 		input_sync(ts->input_dev);
 
 	} else if (gesture_info_temp.gesture_type == FINGER_PRINTDOWN) {
+		if (ts->tp_wakelock) {
+			__pm_wakeup_event(ts->tp_wakelock, 1000);
+		}
 		ts->fp_first_down_event = true;
 		ts->fp_minor_reported = false;
 		ts->fp_first_down_timer_valid = false;
@@ -2941,7 +2947,7 @@ static int init_parse_dts(struct device *dev, struct touchpanel_data *ts)
 	rc = of_property_read_u32(np, "touchpanel,irq_need_dev_resume_time", &ts->irq_need_dev_resume_time);
 	if (rc) {
 		TP_BOOT_INFO(ts->tp_index, "ts->irq_need_dev_resume_time not specified\n");
-		ts->irq_need_dev_resume_time = 50;
+		ts->irq_need_dev_resume_time = 500;
 	}
 	TP_INFO(ts->tp_index, "ts->irq_need_dev_resume_time = %d ms\n", ts->irq_need_dev_resume_time);
 

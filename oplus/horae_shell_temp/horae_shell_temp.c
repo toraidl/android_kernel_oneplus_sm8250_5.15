@@ -114,10 +114,22 @@ static int horae_shell_probe(struct platform_device *pdev)
 	}
 	hst->tzd = tz_dev;
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0))
+	ret = thermal_zone_device_enable(tz_dev);
+	if (ret) {
+		pr_err("enable thermal zone %s failed (%d)\n", dev_node->name, ret);
+		goto err_unregister_tz;
+	}
+#endif
+
 	platform_set_drvdata(pdev, hst);
 
 	return 0;
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0))
+err_unregister_tz:
+	thermal_zone_device_unregister(tz_dev);
+#endif
 err_remove_id:
 	ida_simple_remove(&shell_temp_ida, result);
 err_free_mem:

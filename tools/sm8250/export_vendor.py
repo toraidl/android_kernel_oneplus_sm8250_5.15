@@ -34,7 +34,6 @@ GROUPS = (
     ("modules", "lib/modules/5.15"),
     ("wifi-etc", "etc/wifi/qca6390"),
     ("wifi-firmware", "firmware/wlan/qca_cld/qca_cld3_wlan"),
-    ("netmgr", "etc/data"),
     ("init", "etc/init/hw"),
     ("bin", "bin"),
 )
@@ -429,8 +428,6 @@ def source_asset_path(groups: dict[str, Path], rel: str) -> Path:
         return groups["wifi-etc"] / rel
     if rel.startswith("firmware/wlan/qca_cld/qca_cld3_wlan/"):
         return groups["wifi-firmware"] / rel
-    if rel.startswith("etc/data/"):
-        return groups["netmgr"] / rel
     if rel.startswith("etc/init/hw/"):
         return groups["init"] / rel
     if rel.startswith("bin/"):

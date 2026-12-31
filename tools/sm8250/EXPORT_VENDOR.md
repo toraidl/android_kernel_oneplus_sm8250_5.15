@@ -59,8 +59,10 @@ target configuration inputs. The two WCNSS files remain separate, full paths:
 * `etc/wifi/qca6390/WCNSS_qcom_cfg.ini`
 * `firmware/wlan/qca_cld/qca_cld3_wlan/WCNSS_qcom_cfg.ini`
 
-It also carries `etc/data/netmgr_config.xml`, the target-specific init rc, the
-same-image `init.qcom.rc` under `source-evidence/`, and `bin/vendor_modprobe.sh`.
+It also carries the target-specific init rc, the same-image `init.qcom.rc`
+under `source-evidence/`, and `bin/vendor_modprobe.sh`. Stock
+`etc/data/netmgr_config.xml` is left untouched because `qrtr_mhi` clears SDX55M
+WDA TLV `0x1d` (`coalescing_info`) by default.
 The source `init.qcom.rc` is checked to import the selected target init rc once.
 The init service's module directory, module names, `modules.load`, and
 `modules.dep` are cross-checked; the exporter preserves their archived ordering
@@ -72,7 +74,6 @@ The checked archive inputs include these exact paths and hashes:
 | --- | --- |
 | `etc/wifi/qca6390/WCNSS_qcom_cfg.ini` | `04877f4ba2e6fac41db7f9b8662644bbb28da69134c29d8228a3b5f7d053b7c3` |
 | `firmware/wlan/qca_cld/qca_cld3_wlan/WCNSS_qcom_cfg.ini` | `202fbf629865b74082f0b165c8fc6693df0765dc785b9c5e18f57e098f47268c` |
-| `etc/data/netmgr_config.xml` | `7cfe301cdfb60d7af228f327a2c1b07af622aa0cc1c92331ea9b6215c19b17f1` |
 | `bin/vendor_modprobe.sh` | `ee74fd6b2a210576c5a30c49637a8921ad4b264fec637d447d13e70db4989981` |
 
 The target init files are distinct and their same-image import lines are
@@ -84,7 +85,7 @@ checked:
 | `kebab` | `etc/init/hw/init.sm8250-5.15.rc` | `499d85e068da135c58483659f5dacdc7f3a5bcf4630754230afdb31c8385d0be` | `import /vendor/etc/init/hw/init.sm8250-5.15.rc` |
 
 Full fs_config and file_contexts sidecars verify the key policy rows as
-follows: both WCNSS files and netmgr config are `0:0 0644`; the init rc is
+follows: both WCNSS files are `0:0 0644`; the init rc is
 `0:0 0644` with `vendor_configs_file`; the Wi-Fi config uses
 `vendor_configs_file`, and its firmware copy uses `vendor_firmware_file`.
 `vendor_modprobe.sh` is `0:2000 0750` with `vendor_modinstall-sh_exec`.

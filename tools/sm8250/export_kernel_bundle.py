@@ -17,7 +17,6 @@ compatible with ~/coloros_port/portkit/lib/vendor_kernel_gate.py:
       ├── etc/perf/targetresourceconfigs.xml
       ├── bin/{vendor_modprobe.sh,init.class_main.sh}
       ├── etc/init/init.sm8250-5.15.rc
-      ├── etc/data/netmgr_config.xml
       ├── etc/selinux/vendor_service_contexts        (if present)
       ├── etc/wifi/qca{6390,6490}/WCNSS_qcom_cfg.ini (if present)
       ├── firmware/wlan/qca_cld/.../WCNSS_qcom_cfg.ini (if present)
@@ -83,9 +82,9 @@ def _expected_slotselect_for_device(device: str) -> bool | None:
             return bool(meta["ab_slots"] > 0)
     return None
 
-DEFAULT_NETMGR_ALLOWLIST = frozenset({
-    "7cfe301cdfb60d7af228f327a2c1b07af622aa0cc1c92331ea9b6215c19b17f1",
-})
+# Stock vendor/etc/data/netmgr_config.xml is preserved untouched because
+# qrtr_mhi clears SDX55M WDA TLV 0x1d (coalescing_info) by default.
+DEFAULT_NETMGR_ALLOWLIST: frozenset[str] = frozenset()
 FORBIDDEN_SHA256_MAP = {
     f"{MODULE_SUBDIR}/mhi_pci_generic.ko": [
         "5fb69df35d3e204913e460dad76f08059c54e65c215348636455660b91bfec34",
@@ -116,7 +115,6 @@ REQUIRED_VENDOR_PATHS = (
     "etc/init/init.sm8250-5.15.rc",
     "bin/vendor_modprobe.sh",
     "bin/init.class_main.sh",
-    "etc/data/netmgr_config.xml",
 )
 OPTIONAL_VENDOR_PATHS = (
     "etc/selinux/vendor_service_contexts",

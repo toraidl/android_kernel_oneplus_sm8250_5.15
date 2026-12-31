@@ -419,15 +419,6 @@
           "context": "u:object_r:vendor_firmware_file:s0"
         },
         {
-          "path": "etc/data/netmgr_config.xml",
-          "sha256": "7cfe301cdfb60d7af228f327a2c1b07af622aa0cc1c92331ea9b6215c19b17f1",
-          "kind": "network-config",
-          "uid": 0,
-          "gid": 0,
-          "mode": "0644",
-          "context": "u:object_r:vendor_configs_file:s0"
-        },
-        {
           "path": "bin/vendor_modprobe.sh",
           "sha256": "ee74fd6b2a210576c5a30c49637a8921ad4b264fec637d447d13e70db4989981",
           "kind": "vendor-module-loader",
@@ -906,15 +897,6 @@
           "gid": 0,
           "mode": "0644",
           "context": "u:object_r:vendor_firmware_file:s0"
-        },
-        {
-          "path": "etc/data/netmgr_config.xml",
-          "sha256": "7cfe301cdfb60d7af228f327a2c1b07af622aa0cc1c92331ea9b6215c19b17f1",
-          "kind": "network-config",
-          "uid": 0,
-          "gid": 0,
-          "mode": "0644",
-          "context": "u:object_r:vendor_configs_file:s0"
         },
         {
           "path": "bin/vendor_modprobe.sh",

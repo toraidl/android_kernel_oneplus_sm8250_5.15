@@ -615,6 +615,45 @@ static void adreno_build_opp_table(struct device *dev, struct kgsl_pwrctrl *pwr)
 		dev_pm_opp_add(dev, pwr->pwrlevels[i].gpu_freq, 0);
 }
 
+static int adreno_of_read_opp_level(struct device_node *gpu_node,
+				    u32 freq, u32 *voltage)
+{
+	struct device_node *opp_table, *opp;
+	int ret = -ENOENT;
+
+	if (!gpu_node)
+		return -ENOENT;
+
+	opp_table = of_parse_phandle(gpu_node, "operating-points-v2", 0);
+	if (!opp_table)
+		return -ENOENT;
+
+	for_each_available_child_of_node(opp_table, opp) {
+		u64 opp_freq = 0;
+		u32 opp_freq32 = 0;
+		u32 opp_volt = 0;
+
+		if (of_property_read_u64(opp, "opp-hz", &opp_freq)) {
+			if (of_property_read_u32(opp, "opp-hz", &opp_freq32))
+				continue;
+			opp_freq = opp_freq32;
+		}
+
+		if (opp_freq != freq)
+			continue;
+
+		ret = of_property_read_u32(opp, "opp-microvolt", &opp_volt);
+		if (!ret) {
+			*voltage = opp_volt;
+			of_node_put(opp);
+			break;
+		}
+	}
+
+	of_node_put(opp_table);
+	return ret;
+}
+
 static int adreno_of_parse_pwrlevels(struct adreno_device *adreno_dev,
 		struct device_node *node)
 {
@@ -649,9 +688,17 @@ static int adreno_of_parse_pwrlevels(struct adreno_device *adreno_dev,
 
 		ret = of_property_read_u32(child, "qcom,level", &voltage);
 		if (ret) {
-			dev_err(device->dev, "%pOF: Unable to read qcom,level\n",
-				child);
-			goto out;
+			struct device_node *gpu_node = device->pdev ?
+				device->pdev->dev.of_node : NULL;
+
+			ret = adreno_of_read_opp_level(gpu_node, freq,
+						       &voltage);
+			if (ret) {
+				dev_err(device->dev,
+					"%pOF: Unable to read qcom,level\n",
+					child);
+				goto out;
+			}
 		}
 
 		ret = kgsl_of_property_read_ddrtype(child, "qcom,bus-freq",

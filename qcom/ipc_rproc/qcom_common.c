@@ -855,6 +855,11 @@ void qcom_remove_ssr_subdev(struct rproc *rproc, struct qcom_rproc_ssr *ssr)
 }
 EXPORT_SYMBOL_GPL(qcom_remove_ssr_subdev);
 
+static bool esoc_panic_on_fail;
+module_param(esoc_panic_on_fail, bool, 0644);
+MODULE_PARM_DESC(esoc_panic_on_fail,
+		 "Panic AP when external modem (esoc*) remoteproc fails recovery (default N)");
+
 static void qcom_check_ssr_status(void *data, struct rproc *rproc)
 {
 	if (!atomic_read(&rproc->power) ||
@@ -864,6 +869,12 @@ static void qcom_check_ssr_status(void *data, struct rproc *rproc)
 	    system_state == SYSTEM_POWER_OFF ||
 	    system_state == SYSTEM_HALT)
 		return;
+
+	if (!strncmp(rproc->name, "esoc", 4) && !READ_ONCE(esoc_panic_on_fail)) {
+		pr_err("qcom rproc: %s failed to recover (state=%d); AP panic suppressed (esoc_panic_on_fail=0)\n",
+		       rproc->name, rproc->state);
+		return;
+	}
 
 	panic("Panicking, remoteproc %s failed to recover!\n", rproc->name);
 }

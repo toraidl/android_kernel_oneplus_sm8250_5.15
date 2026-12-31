@@ -81,14 +81,14 @@ struct mdm_drv {
 
 /*
  * Controlled Warm-SSR policy:
- *   ssr_max_retries=0 (default): preserve AP/ADB and crash evidence only.
- *   ssr_max_retries>0: allow bounded Warm-SSR attempts separated by
- *     ssr_cooldown_sec; a single failed recovery latches ssr_failed_latched=1
- *     to prevent reboot/reload loops.
+ *   ssr_max_retries=0: preserve AP/ADB and crash evidence only.
+ *   ssr_max_retries>0 (default 3): allow bounded Warm-SSR attempts separated by
+ *     ssr_cooldown_sec; a single failed recovery or budget exhaustion latches
+ *     ssr_failed_latched=1 to prevent reboot/reload loops.
  */
-static unsigned int esoc_ssr_max_retries;
+static unsigned int esoc_ssr_max_retries = 3;
 module_param_named(ssr_max_retries, esoc_ssr_max_retries, uint, 0644);
-MODULE_PARM_DESC(ssr_max_retries, "Max controlled Warm-SSR attempts per boot (default 0 = disabled)");
+MODULE_PARM_DESC(ssr_max_retries, "Max controlled Warm-SSR attempts per boot (default 3, 0 = disabled)");
 
 static unsigned int esoc_ssr_cooldown_sec = 120;
 module_param_named(ssr_cooldown_sec, esoc_ssr_cooldown_sec, uint, 0644);
@@ -109,6 +109,25 @@ MODULE_PARM_DESC(ssr_successes, "Total Warm-SSR recoveries completed this boot")
 static unsigned int esoc_ssr_failed_latched;
 module_param_named(ssr_failed_latched, esoc_ssr_failed_latched, uint, 0444);
 MODULE_PARM_DESC(ssr_failed_latched, "1 if Warm-SSR latched after a failed recovery or exhausted budget");
+
+static int esoc_ssr_test_trigger_set(const char *val, const struct kernel_param *kp)
+{
+	unsigned int mode = 0;
+	int ret;
+
+	ret = kstrtouint(val, 0, &mode);
+	if (ret)
+		return ret;
+	if (mode == 1)
+		return esoc_report_silent_hang(0, "manual_ssr_test");
+	return -EINVAL;
+}
+
+static const struct kernel_param_ops esoc_ssr_test_trigger_ops = {
+	.set = esoc_ssr_test_trigger_set,
+};
+module_param_cb(ssr_test_trigger, &esoc_ssr_test_trigger_ops, NULL, 0200);
+MODULE_PARM_DESC(ssr_test_trigger, "Write 1 (root-only) to trigger a controlled silent-hang Warm-SSR test");
 
 static unsigned int esoc_amss_ready_timeout_ms = 15000;
 module_param_named(amss_ready_timeout_ms, esoc_amss_ready_timeout_ms, uint, 0644);
@@ -442,6 +461,47 @@ static void mdm_handle_clink_evt(enum esoc_evt evt, struct esoc_eng *eng)
 	}
 }
 
+static void mdm_ssr_finalize(struct mdm_drv *mdm_drv, int ret)
+{
+	struct esoc_clink *esoc_clink = mdm_drv->esoc_clink;
+	unsigned long flags;
+	bool was_in_ssr;
+	bool succeeded;
+	u32 successes, attempts;
+
+	spin_lock_irqsave(&mdm_drv->ssr_lock, flags);
+	was_in_ssr = mdm_drv->ssr_in_progress;
+	if (!was_in_ssr) {
+		spin_unlock_irqrestore(&mdm_drv->ssr_lock, flags);
+		return;
+	}
+	mdm_drv->ssr_in_progress = false;
+	mdm_drv->silent_hang_pending = false;
+	/* Re-arm gate so every future crash must re-pass budget/cooldown */
+	if (esoc_clink->rproc)
+		esoc_clink->rproc->recovery_disabled = true;
+	succeeded = (!ret && mdm_drv->pon_state == PON_SUCCESS);
+	if (succeeded) {
+		mdm_drv->ssr_successes++;
+		esoc_ssr_successes = mdm_drv->ssr_successes;
+	} else {
+		mdm_drv->ssr_failed_latched = true;
+		esoc_ssr_failed_latched = 1;
+	}
+	successes = mdm_drv->ssr_successes;
+	attempts = mdm_drv->ssr_attempts;
+	spin_unlock_irqrestore(&mdm_drv->ssr_lock, flags);
+
+	if (succeeded)
+		dev_info(&esoc_clink->dev,
+			 "qcom_esoc: Warm-SSR completed cleanly (successes=%u/%u)\n",
+			 successes, attempts);
+	else
+		dev_err(&esoc_clink->dev,
+			"qcom_esoc: Warm-SSR failed (ret=%d); entered FAILED_LATCHED to preserve AP/ADB\n",
+			ret);
+}
+
 static void mdm_ssr_fn(struct work_struct *work)
 {
 	struct mdm_drv *mdm_drv = container_of(work, struct mdm_drv, ssr_work);
@@ -467,11 +527,18 @@ static void mdm_ssr_fn(struct work_struct *work)
 	strscpy(reason, mdm_drv->silent_hang_reason, sizeof(reason));
 	spin_unlock_irqrestore(&mdm_drv->ssr_lock, flags);
 
-	/* Block PCIe BAR0 MMIO immediately before any SSR or link action */
-	atomic_set(&esoc_mdm_crashed, 1);
-	smp_wmb();
-	mdm_drv_set_amss_ready(mdm_drv, false);
-	esoc_client_link_mdm_crash(esoc_clink);
+	/*
+	 * For a real hardware crash (MDM2AP_ERRFATAL / unexpected reset),
+	 * block PCIe BAR0 MMIO immediately even if Warm-SSR is disabled.
+	 * For a software silent-hang report, check policy gates first so a
+	 * suppressed report never kills a live PCIe link without recovering.
+	 */
+	if (!is_silent_hang) {
+		atomic_set(&esoc_mdm_crashed, 1);
+		smp_wmb();
+		mdm_drv_set_amss_ready(mdm_drv, false);
+		esoc_client_link_mdm_crash(esoc_clink);
+	}
 
 	max_retries = READ_ONCE(esoc_ssr_max_retries);
 	cooldown_sec = READ_ONCE(esoc_ssr_cooldown_sec);
@@ -484,12 +551,22 @@ static void mdm_ssr_fn(struct work_struct *work)
 		return;
 	}
 	if (mdm_drv->ssr_failed_latched) {
+		if (is_silent_hang) {
+			mdm_drv->silent_hang_pending = false;
+			if (mdm_drv->mode == CRASH)
+				mdm_drv->mode = RUN;
+		}
 		spin_unlock_irqrestore(&mdm_drv->ssr_lock, flags);
 		dev_err(&esoc_clink->dev,
 			"qcom_esoc: SSR in FAILED_LATCHED state; preserving AP/ADB evidence\n");
 		return;
 	}
 	if (max_retries == 0) {
+		if (is_silent_hang) {
+			mdm_drv->silent_hang_pending = false;
+			if (mdm_drv->mode == CRASH)
+				mdm_drv->mode = RUN;
+		}
 		spin_unlock_irqrestore(&mdm_drv->ssr_lock, flags);
 		dev_err(&esoc_clink->dev,
 			"qcom_esoc: modem %s (%s); Warm-SSR disabled (ssr_max_retries=0), preserving AP/ADB\n",
@@ -500,6 +577,11 @@ static void mdm_ssr_fn(struct work_struct *work)
 	if (mdm_drv->ssr_attempts >= max_retries) {
 		mdm_drv->ssr_failed_latched = true;
 		esoc_ssr_failed_latched = 1;
+		if (is_silent_hang) {
+			mdm_drv->silent_hang_pending = false;
+			if (mdm_drv->mode == CRASH)
+				mdm_drv->mode = RUN;
+		}
 		if (esoc_clink->rproc)
 			esoc_clink->rproc->recovery_disabled = true;
 		spin_unlock_irqrestore(&mdm_drv->ssr_lock, flags);
@@ -510,6 +592,11 @@ static void mdm_ssr_fn(struct work_struct *work)
 	}
 	if (mdm_drv->ssr_attempts > 0 && cooldown_sec > 0 &&
 	    time_before(jiffies, mdm_drv->last_ssr_jiffies + cooldown_sec * HZ)) {
+		if (is_silent_hang) {
+			mdm_drv->silent_hang_pending = false;
+			if (mdm_drv->mode == CRASH)
+				mdm_drv->mode = RUN;
+		}
 		spin_unlock_irqrestore(&mdm_drv->ssr_lock, flags);
 		dev_warn(&esoc_clink->dev,
 			 "qcom_esoc: SSR suppressed by %us cooldown; preserving AP/ADB\n",
@@ -532,6 +619,13 @@ static void mdm_ssr_fn(struct work_struct *work)
 	if (!do_ssr)
 		return;
 
+	if (is_silent_hang) {
+		atomic_set(&esoc_mdm_crashed, 1);
+		smp_wmb();
+		mdm_drv_set_amss_ready(mdm_drv, false);
+		esoc_client_link_mdm_crash(esoc_clink);
+	}
+
 	dev_warn(&esoc_clink->dev,
 		 "qcom_esoc: starting controlled Warm-SSR attempt %u/%u (cause=%s)\n",
 		 mdm_drv->ssr_attempts, max_retries,
@@ -546,6 +640,17 @@ static void mdm_ssr_fn(struct work_struct *work)
 	 * still active risks an AP AXI bus hang.
 	 */
 	esoc_clink_request_ssr(esoc_clink);
+
+	/*
+	 * Wait for remoteproc's crash_handler to complete and finalize SSR
+	 * state if remoteproc aborted before invoking mdm_rproc_powerup()
+	 * (e.g. mdm_rproc_shutdown error, request_firmware failure, or
+	 * RPROC_OFFLINE).
+	 */
+	if (esoc_clink->rproc) {
+		flush_work(&esoc_clink->rproc->crash_handler);
+		mdm_ssr_finalize(mdm_drv, -EIO);
+	}
 }
 
 int esoc_report_silent_hang(int esoc_id, const char *reason)
@@ -553,6 +658,7 @@ int esoc_report_silent_hang(int esoc_id, const char *reason)
 	struct esoc_clink *esoc_clink;
 	struct mdm_drv *mdm_drv;
 	unsigned long flags;
+	unsigned int max_retries, cooldown_sec;
 	int ret = 0;
 
 	esoc_clink = get_esoc_clink(esoc_id);
@@ -565,13 +671,25 @@ int esoc_report_silent_hang(int esoc_id, const char *reason)
 		return -ENODEV;
 	}
 
+	max_retries = READ_ONCE(esoc_ssr_max_retries);
+	cooldown_sec = READ_ONCE(esoc_ssr_cooldown_sec);
+
 	spin_lock_irqsave(&mdm_drv->ssr_lock, flags);
-	if (mdm_drv->ssr_failed_latched) {
+	if (mdm_drv->ssr_failed_latched || max_retries == 0) {
 		ret = -EPERM;
 	} else if (mdm_drv->ssr_in_progress) {
 		ret = -EALREADY;
 	} else if (mdm_drv->mode != RUN) {
 		ret = -EBUSY;
+	} else if (mdm_drv->ssr_attempts >= max_retries) {
+		mdm_drv->ssr_failed_latched = true;
+		esoc_ssr_failed_latched = 1;
+		if (esoc_clink->rproc)
+			esoc_clink->rproc->recovery_disabled = true;
+		ret = -EPERM;
+	} else if (mdm_drv->ssr_attempts > 0 && cooldown_sec > 0 &&
+		   time_before(jiffies, mdm_drv->last_ssr_jiffies + cooldown_sec * HZ)) {
+		ret = -EAGAIN;
 	} else {
 		mdm_drv->mode = CRASH;
 		mdm_drv->silent_hang_pending = true;
@@ -703,19 +821,13 @@ static int mdm_rproc_shutdown(struct rproc *rproc)
 
 		if (is_silent_hang) {
 			/*
-			 * Controlled silent-hang recovery: do not fabricate a
-			 * hardware errfatal GPIO or double-queue shutdown
-			 * requests (ESOC_FORCE_PWR_OFF queues ESOC_REQ_SHUTDOWN
-			 * and triggers SPMI warm reset cleanly).
+			 * Controlled silent-hang recovery: disable IRQs, drop
+			 * AP2MDM_STATUS, and notify mdm_helper without issuing
+			 * a redundant SPMI warm reset here — ESOC_PWR_ON in
+			 * mdm_rproc_powerup() will issue the single clean
+			 * SPMI warm reset right before RC2 resume & Sahara.
 			 */
-			esoc_mdm_log("Silent hang shutdown: executing ESOC_FORCE_PWR_OFF\n");
-			ret = clink_ops->cmd_exe(ESOC_FORCE_PWR_OFF, esoc_clink);
-			if (ret) {
-				dev_err(&esoc_clink->dev,
-					"qcom_esoc: silent hang force power off failed: %d\n",
-					ret);
-				goto unlock;
-			}
+			mdm_prepare_silent_hang_shutdown(esoc_clink);
 			mdm_drv->mode = PWR_OFF;
 		} else {
 			esoc_clink_queue_request(ESOC_REQ_CRASH_SHUTDOWN, esoc_clink);
@@ -768,6 +880,8 @@ static int mdm_rproc_shutdown(struct rproc *rproc)
 
 unlock:
 	mutex_unlock(&mdm_drv->poff_lock);
+	if (ret)
+		mdm_ssr_finalize(mdm_drv, ret);
 	return ret;
 }
 
@@ -1004,31 +1118,8 @@ static int mdm_rproc_powerup(struct rproc *rproc)
 	}
 
 out_finalize:
-	if (in_ssr) {
-		spin_lock_irqsave(&mdm_drv->ssr_lock, flags);
-		mdm_drv->ssr_in_progress = false;
-		mdm_drv->silent_hang_pending = false;
-		/* Re-arm gate so every future crash must re-pass budget/cooldown */
-		if (esoc_clink->rproc)
-			esoc_clink->rproc->recovery_disabled = true;
-		if (!ret && mdm_drv->pon_state == PON_SUCCESS) {
-			mdm_drv->ssr_successes++;
-			esoc_ssr_successes = mdm_drv->ssr_successes;
-		} else {
-			mdm_drv->ssr_failed_latched = true;
-			esoc_ssr_failed_latched = 1;
-		}
-		spin_unlock_irqrestore(&mdm_drv->ssr_lock, flags);
-
-		if (!ret && mdm_drv->pon_state == PON_SUCCESS)
-			dev_info(&esoc_clink->dev,
-				 "qcom_esoc: Warm-SSR completed cleanly (successes=%u/%u)\n",
-				 mdm_drv->ssr_successes, mdm_drv->ssr_attempts);
-		else
-			dev_err(&esoc_clink->dev,
-				"qcom_esoc: Warm-SSR failed (ret=%d); entered FAILED_LATCHED to preserve AP/ADB\n",
-				ret);
-	}
+	if (in_ssr)
+		mdm_ssr_finalize(mdm_drv, ret);
 
 	return ret;
 }

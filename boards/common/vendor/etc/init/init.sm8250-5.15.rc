@@ -149,6 +149,11 @@ on post-fs-data
 # qrtr_mhi modules must tolerate QCRIL starting before AMSS, so this file
 # carries no qcrild/IMS sequencing.
 
+# 5.15/6.18 kernels do not carry legacy QCOM IPA/GSI USB gadget functions;
+# redirect stock init.target.rc's gsi RNDIS target to standard configfs rndis.
+on property:vendor.usb.rndis.func.name=gsi
+    setprop vendor.usb.rndis.func.name rndis
+
 # Shutdown-time cpuidle deep-state gate (zero standby cost, 5.15 only)
 # Runs via vendor_qti_init_shell because vendor_init lacks file write on
 # sysfs_devices_system_cpu under Enforcing.

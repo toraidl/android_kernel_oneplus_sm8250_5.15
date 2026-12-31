@@ -31,11 +31,19 @@
 #include <linux/platform_device.h>
 #include <linux/qrtr.h>
 #include <linux/skbuff.h>
+#include <linux/soc/qcom/qmi.h>
 #include <linux/wait.h>
 #include <linux/workqueue.h>
+#include <asm/unaligned.h>
 #include <net/sock.h>
 
 #include "qrtr.h"
+
+#define SDX55M_PCI_DEV_ID		0x0306
+#define QMI_WDA_SERVICE_ID		0x1a
+#define QMI_WDA_SET_DATA_FORMAT_REQ	0x0020
+#define WDA_TLV_COALESCING_INFO		0x1d
+#define QRTR_MHI_MAX_WDA_EPS		4
 
 static unsigned int ul_wait_ms = 3000;
 module_param(ul_wait_ms, uint, 0644);
@@ -44,6 +52,11 @@ MODULE_PARM_DESC(ul_wait_ms, "Max wait (ms) for a free IPCR UL descriptor before
 static unsigned int hello_defer_ms = 5000;
 module_param(hello_defer_ms, uint, 0644);
 MODULE_PARM_DESC(hello_defer_ms, "Hold the AP's unsolicited IPCR HELLO until the modem says HELLO, at most this long (ms, 0=send at once)");
+
+static bool wda_disable_coalescing = true;
+module_param(wda_disable_coalescing, bool, 0644);
+MODULE_PARM_DESC(wda_disable_coalescing,
+		 "Clear SDX55M WDA coalescing_info TLV (default true)");
 
 static unsigned int ctrl_log_max = 400;
 module_param(ctrl_log_max, uint, 0644);
@@ -68,6 +81,12 @@ module_param(tx_max_wait_ms, uint, 0444);
 static unsigned long rx_pkts;
 module_param(rx_pkts, ulong, 0444);
 
+struct qrtr_mhi_wda_ep {
+	bool valid;
+	u32 node;
+	u32 port;
+};
+
 struct qrtr_mhi_dev {
 	struct qrtr_endpoint ep;
 	struct mhi_device *mhi_dev;
@@ -86,6 +105,8 @@ struct qrtr_mhi_dev {
 	struct sk_buff *held_hello;
 	unsigned long hello_held_at;
 	struct delayed_work hello_work;
+	struct qrtr_mhi_wda_ep wda_eps[QRTR_MHI_MAX_WDA_EPS];
+	bool is_sdx55m;
 	bool rx_hello_seen;
 	bool dead;
 };
@@ -109,6 +130,7 @@ struct qrtr_mhi_pkt_info {
 	u32 src_node, src_port, dst_node, dst_port;
 	const struct qrtr_ctrl_pkt *ctrl;
 	const u8 *payload;
+	size_t hdr_len;
 	size_t payload_len;
 };
 
@@ -117,7 +139,7 @@ static bool qrtr_mhi_parse(const void *data, size_t len,
 			   struct qrtr_mhi_pkt_info *pi)
 {
 	const u8 *p = data;
-	size_t hdrlen;
+	size_t hdrlen, pkt_len;
 
 	if (len < 16)
 		return false;
@@ -131,13 +153,17 @@ static bool qrtr_mhi_parse(const void *data, size_t len,
 		pi->type = le32_to_cpu(v1[1]);
 		pi->src_node = le32_to_cpu(v1[2]);
 		pi->src_port = le32_to_cpu(v1[3]);
+		pkt_len = le32_to_cpu(v1[5]);
 		pi->dst_node = le32_to_cpu(v1[6]);
 		pi->dst_port = le32_to_cpu(v1[7]);
 	} else if (p[0] == 3) {	/* QRTR_PROTO_VER_2 */
 		const __le16 *v2 = (const __le16 *)(p + 8);
 
-		hdrlen = 16 + p[3] * 4;
+		hdrlen = 16 + p[3];
+		if (len < hdrlen)
+			return false;
 		pi->type = p[1];
+		pkt_len = get_unaligned_le32(p + 4);
 		pi->src_node = le16_to_cpu(v2[0]);
 		pi->src_port = le16_to_cpu(v2[1]);
 		pi->dst_node = le16_to_cpu(v2[2]);
@@ -146,8 +172,9 @@ static bool qrtr_mhi_parse(const void *data, size_t len,
 		return false;
 	}
 
+	pi->hdr_len = hdrlen;
 	pi->payload = p + hdrlen;
-	pi->payload_len = len > hdrlen ? len - hdrlen : 0;
+	pi->payload_len = min_t(size_t, pkt_len, len - hdrlen);
 	pi->ctrl = (pi->type != QRTR_TYPE_DATA &&
 		    len >= hdrlen + sizeof(*pi->ctrl)) ? (const void *)(p + hdrlen) : NULL;
 	return true;
@@ -319,6 +346,132 @@ static void qrtr_mhi_rx_hello_check(struct qrtr_mhi_dev *qdev,
 		schedule_delayed_work(&qdev->hello_work, 0);
 }
 
+static void qrtr_mhi_rx_snoop_wda(struct qrtr_mhi_dev *qdev,
+				  const void *data, size_t len)
+{
+	struct qrtr_mhi_pkt_info pi;
+	unsigned long flags;
+	u32 node, port;
+	int i, slot = -1;
+
+	if (!qdev->is_sdx55m || !qrtr_mhi_parse(data, len, &pi))
+		return;
+	if (pi.type == QRTR_TYPE_BYE) {
+		spin_lock_irqsave(&qdev->hello_lock, flags);
+		memset(qdev->wda_eps, 0, sizeof(qdev->wda_eps));
+		spin_unlock_irqrestore(&qdev->hello_lock, flags);
+		return;
+	}
+	if ((pi.type != QRTR_TYPE_NEW_SERVER &&
+	     pi.type != QRTR_TYPE_DEL_SERVER) || !pi.ctrl)
+		return;
+	if (le32_to_cpu(pi.ctrl->server.service) != QMI_WDA_SERVICE_ID)
+		return;
+
+	node = le32_to_cpu(pi.ctrl->server.node);
+	port = le32_to_cpu(pi.ctrl->server.port);
+
+	spin_lock_irqsave(&qdev->hello_lock, flags);
+	for (i = 0; i < QRTR_MHI_MAX_WDA_EPS; i++) {
+		if (qdev->wda_eps[i].valid &&
+		    qdev->wda_eps[i].node == node &&
+		    qdev->wda_eps[i].port == port) {
+			slot = i;
+			break;
+		}
+		if (!qdev->wda_eps[i].valid && slot < 0)
+			slot = i;
+	}
+	if (pi.type == QRTR_TYPE_NEW_SERVER && slot >= 0) {
+		qdev->wda_eps[slot].valid = true;
+		qdev->wda_eps[slot].node = node;
+		qdev->wda_eps[slot].port = port;
+	} else if (pi.type == QRTR_TYPE_DEL_SERVER && slot >= 0 &&
+		   qdev->wda_eps[slot].valid) {
+		qdev->wda_eps[slot].valid = false;
+	}
+	spin_unlock_irqrestore(&qdev->hello_lock, flags);
+}
+
+static bool qrtr_mhi_is_wda_dst(struct qrtr_mhi_dev *qdev, u32 node, u32 port)
+{
+	unsigned long flags;
+	bool match = false;
+	int i;
+
+	spin_lock_irqsave(&qdev->hello_lock, flags);
+	for (i = 0; i < QRTR_MHI_MAX_WDA_EPS; i++) {
+		if (qdev->wda_eps[i].valid &&
+		    qdev->wda_eps[i].node == node &&
+		    qdev->wda_eps[i].port == port) {
+			match = true;
+			break;
+		}
+	}
+	spin_unlock_irqrestore(&qdev->hello_lock, flags);
+	return match;
+}
+
+/*
+ * Stock vendor netmgr_config.xml negotiates QMAPv5 with WDA TLV 0x1d
+ * (coalescing_info) enabled for IP_HW0_RSC (ch104). When the host uses
+ * only IP_HW0 (ch100/101), modem hardware coalescing stalls the data
+ * channel under traffic. Clear TLV 0x1d in place while preserving full
+ * QMAPv5 framing, UL/DL aggregation, hardware checksum offload, and DFC.
+ */
+static void qrtr_mhi_clear_wda_coalescing(struct qrtr_mhi_dev *qdev,
+					  struct sk_buff *skb)
+{
+	struct qrtr_mhi_pkt_info pi;
+	size_t msg_end, pos;
+	u16 msg_id, msg_len;
+	u8 *payload;
+
+	if (!READ_ONCE(wda_disable_coalescing) || !qdev->is_sdx55m)
+		return;
+	if (!qrtr_mhi_parse(skb->data, skb->len, &pi))
+		return;
+	if (pi.type != QRTR_TYPE_DATA ||
+	    !qrtr_mhi_is_wda_dst(qdev, pi.dst_node, pi.dst_port))
+		return;
+	if (pi.payload_len < sizeof(struct qmi_header))
+		return;
+
+	payload = skb->data + pi.hdr_len;
+	if (payload[0] != QMI_REQUEST)
+		return;
+	msg_id = get_unaligned_le16(payload + 3);
+	msg_len = get_unaligned_le16(payload + 5);
+	msg_end = sizeof(struct qmi_header) + msg_len;
+	if (msg_id != QMI_WDA_SET_DATA_FORMAT_REQ || msg_end > pi.payload_len)
+		return;
+
+	if (skb_ensure_writable(skb, pi.hdr_len + msg_end))
+		return;
+	payload = skb->data + pi.hdr_len;
+
+	pos = sizeof(struct qmi_header);
+	while (pos + 3 <= msg_end) {
+		u8 tlv_type = payload[pos];
+		u16 tlv_len = get_unaligned_le16(payload + pos + 1);
+		u8 *val = payload + pos + 3;
+
+		if (pos + 3 + tlv_len > msg_end)
+			break;
+		if (tlv_type == WDA_TLV_COALESCING_INFO && tlv_len >= 2 &&
+		    (val[0] || val[1])) {
+			u8 old0 = val[0], old1 = val[1];
+
+			memset(val, 0, tlv_len);
+			dev_info(qdev->dev,
+				 "qrtr_mhi: cleared SDX55M WDA coalescing_info (0x%02x%02x -> 0x0000)\n",
+				 old0, old1);
+			return;
+		}
+		pos += 3 + tlv_len;
+	}
+}
+
 /* From MHI to QRTR */
 static void qcom_mhi_qrtr_dl_callback(struct mhi_device *mhi_dev,
 				      struct mhi_result *mhi_res)
@@ -333,6 +486,7 @@ static void qcom_mhi_qrtr_dl_callback(struct mhi_device *mhi_dev,
 	qrtr_mhi_log_pkt(qdev, true, mhi_res->buf_addr, mhi_res->bytes_xferd);
 	if (!READ_ONCE(qdev->rx_hello_seen))
 		qrtr_mhi_rx_hello_check(qdev, mhi_res->buf_addr, mhi_res->bytes_xferd);
+	qrtr_mhi_rx_snoop_wda(qdev, mhi_res->buf_addr, mhi_res->bytes_xferd);
 
 	rc = qrtr_endpoint_post(&qdev->ep, mhi_res->buf_addr,
 				mhi_res->bytes_xferd);
@@ -378,6 +532,8 @@ static int qrtr_mhi_xmit(struct qrtr_mhi_dev *qdev, struct sk_buff *skb)
 		rc = skb_linearize(skb);
 	if (rc)
 		goto free_skb;
+
+	qrtr_mhi_clear_wda_coalescing(qdev, skb);
 
 	/* Log before queueing: the UL completion may free skb at any time. */
 	qrtr_mhi_log_pkt(qdev, false, skb->data, skb->len);
@@ -546,6 +702,7 @@ static void qrtr_mhi_of_parse(struct mhi_device *mhi_dev,
 static int qcom_mhi_qrtr_probe(struct mhi_device *mhi_dev,
 			       const struct mhi_device_id *id)
 {
+	struct device *cdev = mhi_dev->mhi_cntrl ? mhi_dev->mhi_cntrl->cntrl_dev : NULL;
 	struct qrtr_mhi_dev *qdev;
 	u32 net_id;
 	bool rt;
@@ -566,6 +723,9 @@ static int qcom_mhi_qrtr_probe(struct mhi_device *mhi_dev,
 	spin_lock_init(&qdev->flow_lock);
 	spin_lock_init(&qdev->hello_lock);
 	INIT_DELAYED_WORK(&qdev->hello_work, qrtr_mhi_hello_timeout);
+	if (cdev && dev_is_pci(cdev) &&
+	    to_pci_dev(cdev)->device == SDX55M_PCI_DEV_ID)
+		qdev->is_sdx55m = true;
 
 	dev_set_drvdata(&mhi_dev->dev, qdev);
 

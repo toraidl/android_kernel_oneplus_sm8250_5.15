@@ -20,6 +20,12 @@
 static unsigned long fx3_ch100_last_eot_jiffies;
 static bool fx3_ch100_stall_dumped;
 
+void mhi_reset_ch100_stall_state(void)
+{
+	fx3_ch100_last_eot_jiffies = 0;
+	fx3_ch100_stall_dumped = false;
+}
+
 int __must_check mhi_read_reg(struct mhi_controller *mhi_cntrl,
 			      void __iomem *base, u32 offset, u32 *out)
 {
@@ -1172,8 +1178,10 @@ static int mhi_queue(struct mhi_device *mhi_dev, struct mhi_buf_info *buf_info,
 			if (!fx3_ch100_stall_dumped &&
 			    atomic_read(&mhi_cntrl->pending_pkts) >= 16 &&
 			    time_after(jiffies, fx3_ch100_last_eot_jiffies + 2 * HZ)) {
-				struct mhi_buf_info *bi = mhi_chan->buf_ring.rp;
-				struct sk_buff *skb = (bi && bi->used && !bi->pre_mapped) ?
+				struct mhi_buf_info *bi =
+					(tre_ring->rp != tre_ring->wp) ?
+					mhi_chan->buf_ring.rp : NULL;
+				struct sk_buff *skb = (bi && bi->len && !bi->pre_mapped) ?
 					(struct sk_buff *)bi->cb_buf : NULL;
 
 				fx3_ch100_stall_dumped = true;
@@ -1189,7 +1197,7 @@ static int mhi_queue(struct mhi_device *mhi_dev, struct mhi_buf_info *buf_info,
 					d_er_rp = le64_to_cpu(ec->rp);
 					d_er_wp = le64_to_cpu(ec->wp);
 				}
-				if (bi && bi->used) {
+				if (bi && bi->len) {
 					d_bi_len = bi->len;
 					d_hdr_len = min_t(size_t, sizeof(d_hdr), bi->len);
 					if (skb) {

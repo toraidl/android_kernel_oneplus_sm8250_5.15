@@ -1520,6 +1520,7 @@ void mhi_power_down(struct mhi_controller *mhi_cntrl, bool graceful)
 	mhi_cntrl->ee = MHI_EE_DISABLE_TRANSITION;
 	mhi_cntrl->dev_state = MHI_STATE_RESET;
 	mhi_fast_pm_reset(mhi_cntrl);
+	mhi_reset_ch100_stall_state();
 
 	wake_up_all(&mhi_cntrl->state_event);
 

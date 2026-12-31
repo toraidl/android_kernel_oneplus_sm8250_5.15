@@ -54,3 +54,5 @@ usb_f_accessory-y		:= f_accessory.o
 obj-$(CONFIG_USB_F_ACC)		+= usb_f_accessory.o
 usb_f_audio_source-y		:= f_audio_source.o
 obj-$(CONFIG_USB_F_AUDIO_SRC)	+= usb_f_audio_source.o
+obj-$(CONFIG_USB_F_MTP)		+= f_mtp.o
+obj-$(CONFIG_USB_F_PTP)		+= f_ptp.o

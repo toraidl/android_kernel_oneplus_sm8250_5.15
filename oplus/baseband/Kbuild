@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-ccflags-y += -I$(src)/include -I$(src)/include/uapi \
+ccflags-y += -I$(src)/include -I$(src)/include/uapi -I$(src)/rmnet \
 	-I$(srctree)/drivers/bus/mhi/host \
 	-DCONFIG_QCOM_ESOC_CLIENT=1 -DCONFIG_IPC_LOGGING=1 \
 	-DCONFIG_INPUT_QPNP_POWER_ON=1 -DCONFIG_PCI_MSM=1

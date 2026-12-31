@@ -26,7 +26,13 @@ struct rmnet_endpoint {
  * with rmnet.
  */
 
-#define SM8250_RMNET_EGRESS_FORMAT_AGGREGATION (1U << 31)
+#define SM8250_RMNET_INGRESS_FORMAT_COALESCE     BIT(27)
+#define SM8250_RMNET_INGRESS_FORMAT_DL_MARKER_V2 BIT(29)
+#define SM8250_RMNET_INGRESS_FORMAT_DL_MARKER_V1 BIT(30)
+#define SM8250_RMNET_INGRESS_FORMAT_DL_MARKER    \
+	(SM8250_RMNET_INGRESS_FORMAT_DL_MARKER_V1 | \
+	 SM8250_RMNET_INGRESS_FORMAT_DL_MARKER_V2)
+#define SM8250_RMNET_EGRESS_FORMAT_AGGREGATION   BIT(31)
 
 struct rmnet_egress_agg_params {
 	u16 agg_size;
@@ -57,6 +63,11 @@ struct rmnet_port {
 };
 
 extern struct rtnl_link_ops rmnet_link_ops;
+
+struct tcmsg;
+
+int sm8250_rmnet_ctl_change_link(struct net_device *real_dev,
+				 const struct tcmsg *tcm);
 
 struct rmnet_vnd_stats {
 	u64 rx_pkts;

@@ -355,7 +355,7 @@ struct sk_buff *rmnet_map_deaggregate(struct sk_buff *skb,
 	u8 nexthdr_type;
 	u32 packet_len;
 
-	if (skb->len == 0)
+	if (skb->len < sizeof(*maph))
 		return NULL;
 
 	maph = (struct rmnet_map_header *)skb->data;
@@ -502,6 +502,9 @@ int rmnet_map_process_next_hdr_packet(struct sk_buff *skb,
 	struct rmnet_map_v5_csum_header *next_hdr;
 	u8 nexthdr_type;
 
+	if (skb->len < sizeof(struct rmnet_map_header) + sizeof(*next_hdr))
+		return -EINVAL;
+
 	next_hdr = (struct rmnet_map_v5_csum_header *)(skb->data +
 			sizeof(struct rmnet_map_header));
 
@@ -569,24 +572,16 @@ static enum hrtimer_restart rmnet_map_flush_tx_packet_queue(struct hrtimer *t)
 	return HRTIMER_NORESTART;
 }
 
-static void rmnet_map_send_agg_skb(struct rmnet_port *port, unsigned long flags)
+static struct sk_buff *rmnet_map_detach_agg_skb(struct rmnet_port *port)
 {
-	struct sk_buff *agg_skb;
+	struct sk_buff *agg_skb = port->agg_skb;
 
-	if (!port->agg_skb) {
-		spin_unlock_irqrestore(&port->agg_lock, flags);
-		return;
-	}
-
-	agg_skb = port->agg_skb;
 	port->agg_skb = NULL;
 	port->agg_count = 0;
 	port->agg_time_ns = 0;
 	port->agg_state = 0;
-	spin_unlock_irqrestore(&port->agg_lock, flags);
-
-	hrtimer_cancel(&port->hrtimer);
-	dev_queue_xmit(agg_skb);
+	hrtimer_try_to_cancel(&port->hrtimer);
+	return agg_skb;
 }
 
 static int rmnet_map_append_skb(struct sk_buff *dst, struct sk_buff *src)
@@ -598,16 +593,17 @@ static int rmnet_map_append_skb(struct sk_buff *dst, struct sk_buff *src)
 
 void rmnet_map_tx_aggregate(struct sk_buff *skb, struct rmnet_port *port)
 {
+	struct sk_buff *flush_skb = NULL;
 	u64 now_ns, last_ns;
 	int size;
 	unsigned long flags;
 
-new_packet:
 	spin_lock_irqsave(&port->agg_lock, flags);
 	last_ns = port->agg_last_ns;
 	now_ns = ktime_get_ns();
 	port->agg_last_ns = now_ns;
 
+new_packet:
 	if (!port->agg_skb) {
 		u16 max_sz = port->egress_agg_params.agg_size;
 
@@ -616,6 +612,8 @@ new_packet:
 		    (last_ns && (now_ns - last_ns) > RMNET_AGG_BYPASS_TIME_NS) ||
 		    size <= 0) {
 			spin_unlock_irqrestore(&port->agg_lock, flags);
+			if (flush_skb)
+				dev_queue_xmit(flush_skb);
 			skb->protocol = htons(ETH_P_MAP);
 			dev_queue_xmit(skb);
 			return;
@@ -626,6 +624,8 @@ new_packet:
 			port->agg_count = 0;
 			port->agg_time_ns = 0;
 			spin_unlock_irqrestore(&port->agg_lock, flags);
+			if (flush_skb)
+				dev_queue_xmit(flush_skb);
 			skb->protocol = htons(ETH_P_MAP);
 			dev_queue_xmit(skb);
 			return;
@@ -637,6 +637,8 @@ new_packet:
 			port->agg_count = 0;
 			port->agg_time_ns = 0;
 			spin_unlock_irqrestore(&port->agg_lock, flags);
+			if (flush_skb)
+				dev_queue_xmit(flush_skb);
 			skb->protocol = htons(ETH_P_MAP);
 			dev_queue_xmit(skb);
 			return;
@@ -650,19 +652,28 @@ new_packet:
 	}
 
 	size = (int)port->egress_agg_params.agg_size - (int)port->agg_skb->len;
-	if ((int)skb->len > size ||
+	if (size < 0 || (int)skb->len > size ||
 	    port->agg_count >= port->egress_agg_params.agg_count ||
 	    (now_ns - port->agg_time_ns) > RMNET_AGG_TIME_LIMIT_NS) {
-		rmnet_map_send_agg_skb(port, flags);
+		/* Rotate under agg_lock so concurrent TX queues cannot race. */
+		flush_skb = rmnet_map_detach_agg_skb(port);
 		goto new_packet;
 	}
 
 	if (rmnet_map_append_skb(port->agg_skb, skb)) {
-		rmnet_map_send_agg_skb(port, flags);
+		flush_skb = rmnet_map_detach_agg_skb(port);
 		goto new_packet;
 	}
 	port->agg_count++;
 	dev_kfree_skb_any(skb);
+
+	if (port->agg_count >= port->egress_agg_params.agg_count ||
+	    port->agg_skb->len >= port->egress_agg_params.agg_size) {
+		flush_skb = rmnet_map_detach_agg_skb(port);
+		spin_unlock_irqrestore(&port->agg_lock, flags);
+		dev_queue_xmit(flush_skb);
+		return;
+	}
 
 schedule:
 	if (port->agg_state != -EINPROGRESS) {
@@ -674,6 +685,8 @@ schedule:
 		hrtimer_start(&port->hrtimer, ns_to_ktime(t), HRTIMER_MODE_REL);
 	}
 	spin_unlock_irqrestore(&port->agg_lock, flags);
+	if (flush_skb)
+		dev_queue_xmit(flush_skb);
 }
 
 void rmnet_map_update_ul_agg_config(struct rmnet_port *port, u16 size,

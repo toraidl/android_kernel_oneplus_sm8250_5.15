@@ -63,7 +63,8 @@ __rmnet_map_ingress_handler(struct sk_buff *skb,
 
 	if (map_header->flags & MAP_CMD_FLAG) {
 		/* Packet contains a MAP command (not data) */
-		if (port->data_format & RMNET_FLAGS_INGRESS_MAP_COMMANDS)
+		if (port->data_format & (RMNET_FLAGS_INGRESS_MAP_COMMANDS |
+					 SM8250_RMNET_INGRESS_FORMAT_DL_MARKER))
 			return rmnet_map_command(skb, port);
 
 		goto free_skb;
@@ -71,6 +72,8 @@ __rmnet_map_ingress_handler(struct sk_buff *skb,
 
 	mux_id = map_header->mux_id;
 	pad = map_header->flags & MAP_PAD_LEN_MASK;
+	if (ntohs(map_header->pkt_len) < pad)
+		goto free_skb;
 	len = ntohs(map_header->pkt_len) - pad;
 
 	if (mux_id >= RMNET_MAX_LOGICAL_EP)
@@ -157,8 +160,14 @@ static int rmnet_map_egress_handler(struct sk_buff *skb,
 		rmnet_map_checksum_uplink_packet(skb, port, orig_dev,
 						 csum_type);
 
-	map_header = rmnet_map_add_map_header(skb, additional_header_len,
-					      port, RMNET_MAP_ADD_PAD_BYTES);
+	/* Stock QMAPv5 UL frames carry no 4-byte tail padding; keep
+	 * 4-byte padding only for software QMAPv1.
+	 */
+	map_header = rmnet_map_add_map_header(skb, additional_header_len, port,
+					      (port->data_format &
+					       RMNET_FLAGS_EGRESS_MAP_CKSUMV5) ?
+					      RMNET_MAP_NO_PAD_BYTES :
+					      RMNET_MAP_ADD_PAD_BYTES);
 	if (!map_header)
 		return -ENOMEM;
 
@@ -252,7 +261,8 @@ void rmnet_egress_handler(struct sk_buff *skb)
 
 	rmnet_vnd_tx_fixup(skb, orig_dev);
 
-	if (port->data_format & SM8250_RMNET_EGRESS_FORMAT_AGGREGATION) {
+	if ((port->data_format & SM8250_RMNET_EGRESS_FORMAT_AGGREGATION) &&
+	    READ_ONCE(port->egress_agg_params.agg_count) > 1) {
 		rmnet_map_tx_aggregate(skb, port);
 		return;
 	}

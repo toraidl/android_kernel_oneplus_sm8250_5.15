@@ -188,13 +188,11 @@ int sde_connector_update_backlight(struct drm_connector *connector, bool post)
 		return 0;
 	}
 
-	if ((!strcmp(dsi_display->panel->oplus_priv.vendor_name, "S6E3HC3")) ||
-			(!strcmp(dsi_display->panel->oplus_priv.vendor_name, "S6E3HC4")) ||
-			(!strcmp(dsi_display->panel->oplus_priv.vendor_name, "AMB670YF01"))) {
-		return 0;
-	}
-
-	if (oplus_dimlayer_bl != oplus_dimlayer_bl_enabled) {
+	if (dsi_display->panel->oplus_priv.vendor_name &&
+			strcmp(dsi_display->panel->oplus_priv.vendor_name, "S6E3HC3") &&
+			strcmp(dsi_display->panel->oplus_priv.vendor_name, "S6E3HC4") &&
+			strcmp(dsi_display->panel->oplus_priv.vendor_name, "AMB670YF01") &&
+			oplus_dimlayer_bl != oplus_dimlayer_bl_enabled) {
 		struct sde_connector *c_conn = to_sde_connector(connector);
 		struct drm_crtc *crtc = connector->state->crtc;
 		struct dsi_panel *panel = dsi_display->panel;
@@ -427,6 +425,9 @@ oplus_panel_update_seed_backlight(struct dsi_panel *panel, int brightness,
 	cmds = panel->cur_mode->priv_info->cmd_sets[type].cmds;
 	count = panel->cur_mode->priv_info->cmd_sets[type].count;
 	state = panel->cur_mode->priv_info->cmd_sets[type].state;
+
+	if (!cmds || !count)
+		return NULL;
 
 	oplus_cmd = kmemdup(cmds, sizeof(*cmds) * count, GFP_KERNEL);
 

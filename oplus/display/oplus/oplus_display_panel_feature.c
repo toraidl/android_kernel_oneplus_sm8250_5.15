@@ -477,6 +477,9 @@ void oplus_panel_update_backlight(struct dsi_panel *panel,
 
 	oplus_temp_compensation_wait_for_vsync_set = false;
 
+	/* DC-v2 low-brightness clamp runs in logical bl_lvl space before HBM/LUT remapping */
+	bl_lvl = oplus_panel_process_dimming_v2(panel, bl_lvl, false);
+
 	/* backlight value mapping */
 	oplus_panel_global_hbm_mapping(panel, &bl_lvl);
 
@@ -542,6 +545,8 @@ void oplus_panel_update_backlight(struct dsi_panel *panel,
 	if (iris_is_chip_supported() && !iris_is_pt_mode(panel))
 		rc = iris_update_backlight_value(bl_lvl);
 #endif
+
+	oplus_panel_process_dimming_v2_post(panel, false);
 
 #ifdef OPLUS_FEATURE_DISPLAY_TEMP_COMPENSATION
 	if (oplus_temp_compensation_is_supported()) {

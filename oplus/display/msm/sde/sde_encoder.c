@@ -5601,6 +5601,11 @@ void sde_encoder_kickoff(struct drm_encoder *drm_enc, bool config_changed)
 	oplus_adfr_high_precision_handle(sde_enc);
 #endif /* OPLUS_FEATURE_DISPLAY_HIGH_PRECISION */
 
+#ifdef OPLUS_FEATURE_DISPLAY
+	if (sde_enc->cur_master && sde_enc->cur_master->connector)
+		sde_connector_update_backlight(sde_enc->cur_master->connector, false);
+#endif /* OPLUS_FEATURE_DISPLAY */
+
 	/* All phys encs are ready to go, trigger the kickoff */
 	_sde_encoder_kickoff_phys(sde_enc, config_changed);
 
@@ -5631,6 +5636,10 @@ void sde_encoder_kickoff(struct drm_encoder *drm_enc, bool config_changed)
 #endif
 
 	SDE_ATRACE_END("encoder_kickoff");
+#ifdef OPLUS_FEATURE_DISPLAY
+	if (sde_enc->cur_master && sde_enc->cur_master->connector)
+		sde_connector_update_backlight(sde_enc->cur_master->connector, true);
+#endif /* OPLUS_FEATURE_DISPLAY */
 }
 
 void sde_encoder_helper_get_pp_line_count(struct drm_encoder *drm_enc,

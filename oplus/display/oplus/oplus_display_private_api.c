@@ -2296,10 +2296,14 @@ void oplus_panel_process_dimming_v2_post(struct dsi_panel *panel,
 		bool force_disable)
 {
 	struct dsi_display *display = get_main_display();
-	struct drm_connector *dsi_connector = display->drm_conn;
+	struct drm_connector *dsi_connector = display ? display->drm_conn : NULL;
+
+	if (!display || !panel)
+		return;
 
 	if (oplus_datadimming_v2_need_flush) {
 		if (oplus_datadimming_v2_need_sync &&
+				panel->oplus_priv.vendor_name &&
 				((!strcmp(panel->oplus_priv.vendor_name, "S6E3HC3")) ||
 				(!strcmp(panel->oplus_priv.vendor_name, "S6E3HC4")) ||
 				(!strcmp(panel->oplus_priv.vendor_name, "AMB670YF01"))) &&
@@ -2338,7 +2342,10 @@ int oplus_panel_process_dimming_v2(struct dsi_panel *panel, int bl_lvl,
 				  bool force_disable)
 {
 	struct dsi_display *display = get_main_display();
-	struct drm_connector *dsi_connector = display->drm_conn;
+	struct drm_connector *dsi_connector = display ? display->drm_conn : NULL;
+
+	if (!display || !panel)
+		return bl_lvl;
 
 	oplus_datadimming_v2_need_flush = false;
 	oplus_datadimming_v2_need_sync = false;
@@ -2369,9 +2376,10 @@ int oplus_panel_process_dimming_v2(struct dsi_panel *panel, int bl_lvl,
 
 	if (oplus_datadimming_v2_need_flush) {
 		if (oplus_datadimming_v2_need_sync &&
+				panel->oplus_priv.vendor_name &&
 				((!strcmp(panel->oplus_priv.vendor_name, "S6E3HC3")) ||
 				(!strcmp(panel->oplus_priv.vendor_name, "S6E3HC4")) ||
-				(!strcmp(panel->oplus_priv.vendor_name, "AMB670YF01")))&&
+				(!strcmp(panel->oplus_priv.vendor_name, "AMB670YF01"))) &&
 				dsi_connector && dsi_connector->state && dsi_connector->state->crtc) {
 			struct drm_crtc *crtc = dsi_connector->state->crtc;
 			int frame_time_us, ret = 0;
@@ -2445,19 +2453,15 @@ static ssize_t oplus_display_set_dimlayer_enable(struct kobject *obj,
 
 		usleep_range(17000, 17100);
 
-		if ((!strcmp(display->panel->oplus_priv.vendor_name, "S6E3HC3")) ||
-				(!strcmp(display->panel->oplus_priv.vendor_name, "S6E3HC4")) ||
-				(!strcmp(display->panel->oplus_priv.vendor_name, "AMB670YF01")) ||
-				!strcmp(display->panel->oplus_priv.vendor_name, "AMS643YE01")) {
-			oplus_dimlayer_bl_enable_v2 = enable;
-
+		if (display->panel && display->panel->oplus_priv.vendor_name &&
+				!strcmp(display->panel->oplus_priv.vendor_name, "ANA6706")) {
+			oplus_dimlayer_bl_enable = enable;
 		} else {
 			if (!strcmp(display->name,
 					"qcom,mdss_dsi_oplus19101boe_nt37800_1080_2400_cmd")) {
 				oplus_dimlayer_bl_enable_v3 = enable;
-
 			} else {
-				oplus_dimlayer_bl_enable = enable;
+				oplus_dimlayer_bl_enable_v2 = enable;
 			}
 		}
 

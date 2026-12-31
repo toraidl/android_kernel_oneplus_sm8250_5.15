@@ -621,6 +621,19 @@ int dsi_panel_tx_cmd_set(struct dsi_panel *panel,
 	cmds = mode->priv_info->cmd_sets[type].cmds;
 	count = mode->priv_info->cmd_sets[type].count;
 	state = mode->priv_info->cmd_sets[type].state;
+#ifdef OPLUS_FEATURE_DISPLAY
+	if (oplus_seed_backlight) {
+		struct dsi_panel_cmd_set *oplus_cmd_set;
+
+		oplus_cmd_set = oplus_panel_update_seed_backlight(panel,
+				oplus_seed_backlight, type);
+		if (!IS_ERR_OR_NULL(oplus_cmd_set)) {
+			cmds = oplus_cmd_set->cmds;
+			count = oplus_cmd_set->count;
+			state = oplus_cmd_set->state;
+		}
+	}
+#endif /* OPLUS_FEATURE_DISPLAY */
 	SDE_EVT32(type, state, count);
 
 	if (count == 0) {

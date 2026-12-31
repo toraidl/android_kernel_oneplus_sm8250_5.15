@@ -9,6 +9,7 @@
 ******************************************************************/
 
 #include "oplus_bl.h"
+#include "oplus_dc_diming.h"
 #include "oplus_display_interface.h"
 #include "oplus_display_panel_common.h"
 #include "oplus_display_panel_seed.h"
@@ -31,6 +32,7 @@ char oplus_global_hbm_flags = 0x0;
 static int enable_hbm_enter_dly_on_flags = 0;
 static int enable_hbm_exit_dly_on_flags = 0;
 extern u32 oplus_last_backlight;
+extern int oplus_dimlayer_bl_alpha_v2;
 static u32 pwm_switch_cmd_restore = 0;
 static u32 pwm_switch_next_cmdq = 0;
 static int backlight_onepulse_normal_buf[];
@@ -124,10 +126,20 @@ int oplus_panel_parse_bl_config(struct dsi_panel *panel)
 		panel->bl_config.dc_backlight_threshold = val;
 		panel->bl_config.oplus_dc_mode = true;
 	}
-	LCD_INFO("[%s] dc_backlight_threshold=%d, oplus_dc_mode=%d\n",
+	rc = utils->read_u32(utils->data, "qcom,mdss-dsi-dc-backlight-level", &val);
+	if (!rc && val > 0) {
+		oplus_dimlayer_bl_alpha_v2 = val;
+	} else if (panel->bl_config.oplus_dc_mode && panel->bl_config.dc_backlight_threshold > 0) {
+		oplus_dimlayer_bl_alpha_v2 = panel->bl_config.dc_backlight_threshold;
+	} else {
+		oplus_dimlayer_bl_alpha_v2 = 260;
+	}
+	LCD_INFO("[%s] dc_backlight_threshold=%d, oplus_dc_mode=%d, alpha_v2=%d\n",
 			panel->oplus_priv.vendor_name,
 			panel->bl_config.dc_backlight_threshold,
-			panel->bl_config.oplus_dc_mode);
+			panel->bl_config.oplus_dc_mode,
+			oplus_dimlayer_bl_alpha_v2);
+	oplus_panel_parse_dc_config(panel);
 
 	rc = utils->read_u32(utils->data, "oplus,dsi-global-hbm-case-id", &val);
 	if (rc) {

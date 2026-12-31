@@ -12,6 +12,7 @@
 #include "oplus_bl.h"
 #include "oplus_display_interface.h"
 #include "oplus_display_panel_common.h"
+#include "oplus_display_private_api.h"
 #include "sde_encoder_phys.h"
 #include "sde_trace.h"
 #include <linux/msm_drm_notify.h>
@@ -86,6 +87,7 @@ extern bool is_pvt_panel;
 extern bool g_oplus_send_fps_code;
 extern int oplus_underbrightness_alpha;
 extern int oplus_panel_alpha;
+extern int oplus_seed_backlight;
 extern u32 oplus_last_backlight;
 
 /* extern functions */
@@ -985,6 +987,11 @@ static int oplus_ofp_panel_cmd_set_nolock(void *dsi_panel, enum dsi_cmd_set_type
 		rc = -EINVAL;
 		OFP_DEBUG("should not send cmd sets if panel is not initialized\n");
 		goto error;
+	}
+
+	if (type == DSI_CMD_HBM_ON && oplus_seed_backlight) {
+		oplus_panel_process_dimming_v2(panel, panel->bl_config.bl_level, true);
+		oplus_panel_process_dimming_v2_post(panel, true);
 	}
 
 	if (type == DSI_CMD_HBM_OFF && oplus_ofp_legacy_fod_panel &&

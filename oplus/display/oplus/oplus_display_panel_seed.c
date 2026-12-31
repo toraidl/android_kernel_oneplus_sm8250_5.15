@@ -53,8 +53,6 @@ int dsi_panel_seed_mode_unlock(struct dsi_panel *panel, int mode)
 {
 	int rc = 0;
 	bool is_loading_effect = (mode >= PANEL_LOADING_EFFECT_FLAG);
-	bool is_amb655x = panel->oplus_priv.vendor_name &&
-			!strcmp(panel->oplus_priv.vendor_name, "AMB655X");
 
 	if (!dsi_panel_initialized(panel)) {
 		return -EINVAL;
@@ -62,18 +60,12 @@ int dsi_panel_seed_mode_unlock(struct dsi_panel *panel, int mode)
 
 	/*
 	 * ColorOS stores loading-effect selections (100/101/102) in seed_mode.
-	 * On AMB655X (which has no seed-off command), use seed-0 while DC-v2 is
-	 * active, and on DC exit send unscaled seed-0 before restoring loading
-	 * effect so the 0xB1 matrix returns to 100%. On panels with seed-off
-	 * (e.g. S6E3HC3), send seed-off on DC exit then restore loading effect.
+	 * While DC-v2 is active, DSI_CMD_SEED_OFF is redirected by
+	 * oplus_panel_update_seed_backlight() to the scaled SEED_MODE0 matrix;
+	 * on DC exit, send DSI_CMD_SEED_OFF to disable hardware CRC before
+	 * restoring the selected loading-effect command.
 	 */
 	if (is_loading_effect) {
-		if (is_amb655x) {
-			rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SEED_MODE0);
-			if (!oplus_seed_backlight)
-				rc |= dsi_panel_loading_effect_mode_unlock(panel, mode);
-			return rc;
-		}
 		rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SEED_OFF);
 		if (!oplus_seed_backlight)
 			rc |= dsi_panel_loading_effect_mode_unlock(panel, mode);

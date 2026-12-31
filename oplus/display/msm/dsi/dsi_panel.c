@@ -2869,6 +2869,102 @@ static int dsi_panel_parse_cmd_sets(
 	return rc;
 }
 
+#ifdef OPLUS_FEATURE_DISPLAY
+static int oplus_panel_init_fallback_cmd_set(struct dsi_panel_cmd_set *set,
+					     enum dsi_cmd_set_type type,
+					     const u8 *data, u32 length,
+					     enum dsi_cmd_set_state state)
+{
+	u32 packet_count = 0;
+	int rc;
+
+	rc = dsi_panel_get_cmd_pkt_count((const char *)data, length,
+					 &packet_count);
+	if (rc || !packet_count)
+		return rc ? rc : -EINVAL;
+
+	rc = dsi_panel_alloc_cmd_packets(set, packet_count);
+	if (rc)
+		return rc;
+
+	rc = dsi_panel_create_cmd_packets((const char *)data, length,
+					  packet_count, set->cmds);
+	if (rc) {
+		kfree(set->cmds);
+		set->cmds = NULL;
+		set->count = 0;
+		return rc;
+	}
+
+	set->type = type;
+	set->state = state;
+	return 0;
+}
+
+static void
+oplus_panel_apply_amb655x_seed_fallback(struct dsi_panel *panel,
+					struct dsi_display_mode_priv_info *priv_info)
+{
+	/*
+	 * Identity 7-vertex RGBCMYW 0xB1 CRC LUT on LUT1 (0x81 0x90, 0xB0 0x01)
+	 * so DC-v2 scales luminance by (255 - alpha) / 255 without overriding
+	 * ColorOS DSPP gamut (matching S6E3HC3's identity 0x1D strategy).
+	 */
+	static const u8 amb655x_seed0_fallback[] = {
+		0x39, 0x01, 0x00, 0x00, 0x00, 0x00, 0x02, 0x81, 0x90,
+		0x39, 0x01, 0x00, 0x00, 0x00, 0x00, 0x03, 0xF0, 0x5A, 0x5A,
+		0x39, 0x01, 0x00, 0x00, 0x00, 0x00, 0x02, 0xB0, 0x01,
+		0x39, 0x01, 0x00, 0x00, 0x00, 0x00, 0x16, 0xB1,
+		0xFF, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF,
+		0x00, 0xFF, 0xFF, 0xFF, 0x00, 0xFF, 0xFF, 0xFF, 0x00,
+		0xFF, 0xFF, 0xFF,
+		0x39, 0x01, 0x00, 0x00, 0x00, 0x00, 0x02, 0xB1, 0x00,
+		0x39, 0x01, 0x00, 0x00, 0x00, 0x00, 0x03, 0xF0, 0xA5, 0xA5,
+	};
+	/* Samsung AMB655x CRC OFF (0xB1 0x01) for clean DC-v2 exit */
+	static const u8 amb655x_seed_off_fallback[] = {
+		0x15, 0x01, 0x00, 0x00, 0x00, 0x00, 0x02, 0x81, 0x90,
+		0x39, 0x01, 0x00, 0x00, 0x00, 0x00, 0x03, 0xF0, 0x5A, 0x5A,
+		0x15, 0x01, 0x00, 0x00, 0x00, 0x00, 0x02, 0xB1, 0x01,
+		0x39, 0x01, 0x00, 0x00, 0x00, 0x00, 0x03, 0xF0, 0xA5, 0xA5,
+	};
+	struct dsi_panel_cmd_set *set;
+	int rc;
+
+	if (!panel || !priv_info || !panel->oplus_priv.vendor_name ||
+	    strcmp(panel->oplus_priv.vendor_name, "AMB655X"))
+		return;
+
+	set = &priv_info->cmd_sets[DSI_CMD_SEED_MODE0];
+	if (!set->count) {
+		rc = oplus_panel_init_fallback_cmd_set(set, DSI_CMD_SEED_MODE0,
+						       amb655x_seed0_fallback,
+						       sizeof(amb655x_seed0_fallback),
+						       DSI_CMD_SET_STATE_HS);
+		if (rc)
+			DSI_ERR("[AMB655X] failed to init seed-0 fallback, rc=%d\n",
+				rc);
+		else
+			DSI_INFO("[AMB655X] applied built-in DC-v2 seed-0 fallback (%u pkts)\n",
+				 set->count);
+	}
+
+	set = &priv_info->cmd_sets[DSI_CMD_SEED_OFF];
+	if (!set->count) {
+		rc = oplus_panel_init_fallback_cmd_set(set, DSI_CMD_SEED_OFF,
+						       amb655x_seed_off_fallback,
+						       sizeof(amb655x_seed_off_fallback),
+						       DSI_CMD_SET_STATE_HS);
+		if (rc)
+			DSI_ERR("[AMB655X] failed to init seed-off fallback, rc=%d\n",
+				rc);
+		else
+			DSI_INFO("[AMB655X] applied built-in DC-v2 seed-off fallback (%u pkts)\n",
+				 set->count);
+	}
+}
+#endif /* OPLUS_FEATURE_DISPLAY */
+
 static int dsi_panel_parse_reset_sequence(struct dsi_panel *panel)
 {
 	int rc = 0;
@@ -5204,6 +5300,9 @@ int dsi_panel_get_mode(struct dsi_panel *panel,
 			DSI_ERR("failed to parse command sets, rc=%d\n", rc);
 			goto parse_fail;
 		}
+#ifdef OPLUS_FEATURE_DISPLAY
+		oplus_panel_apply_amb655x_seed_fallback(panel, prv_info);
+#endif /* OPLUS_FEATURE_DISPLAY */
 
 		rc = dsi_panel_parse_jitter_config(mode, utils);
 		if (rc)

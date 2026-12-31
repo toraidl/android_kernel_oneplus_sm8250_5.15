@@ -426,6 +426,12 @@ oplus_panel_update_seed_backlight(struct dsi_panel *panel, int brightness,
 	count = panel->cur_mode->priv_info->cmd_sets[type].count;
 	state = panel->cur_mode->priv_info->cmd_sets[type].state;
 
+	if ((!cmds || !count) && type != DSI_CMD_SEED_MODE0) {
+		cmds = panel->cur_mode->priv_info->cmd_sets[DSI_CMD_SEED_MODE0].cmds;
+		count = panel->cur_mode->priv_info->cmd_sets[DSI_CMD_SEED_MODE0].count;
+		state = panel->cur_mode->priv_info->cmd_sets[DSI_CMD_SEED_MODE0].state;
+	}
+
 	if (!cmds || !count)
 		return NULL;
 

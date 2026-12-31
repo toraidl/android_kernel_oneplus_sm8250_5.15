@@ -273,11 +273,12 @@ apply_walt_sched() {
   write_optional_check /proc/sys/walt/sched_idle_enough 30
   write_optional_check /proc/sys/walt/sched_ed_boost 10
   write_optional_check /proc/sys/walt/walt_low_latency_task_threshold 325
+  write_optional_check /proc/sys/walt/sched_conservative_pl 1
   write_optional_check /proc/sys/walt/sched_coloc_busy_hyst_cpu_ns "16000000 16000000 16000000 16000000 16000000 16000000 16000000 5000000"
   write_optional_check /proc/sys/walt/sched_coloc_busy_hysteresis_enable_cpus 240
   write_optional_check /proc/sys/walt/sched_coloc_busy_hyst_cpu_busy_pct "10 10 10 10 10 10 10 95"
-  write_optional_check /proc/sys/walt/sched_util_busy_hyst_cpu_ns "8500000 8500000 8500000 8500000 8500000 8500000 8500000 2000000"
-  write_optional_check /proc/sys/walt/sched_util_busy_hyst_cpu_util "1 1 1 1 1 1 1 15"
+  write_optional_check /proc/sys/walt/sched_util_busy_hyst_cpu_ns "5000000 5000000 5000000 5000000 5000000 5000000 5000000 2000000"
+  write_optional_check /proc/sys/walt/sched_util_busy_hyst_cpu_util "15 15 15 15 15 15 15 15"
   # Critical: clear boot-time sched_boost so idle/standby tasks aren't forced big.
   write_check /proc/sys/walt/sched_boost 0
   # Input boost auto-expires via delayed_work after input_boost_ms (no wakelock).
@@ -420,11 +421,11 @@ apply_walt_gov() {
   for p in 0 4 7; do
     pdir="/sys/devices/system/cpu/cpufreq/policy${p}"
     case "$p" in
-      0) hs_want=1248000; rtg_want=1248000; tl="80" ;;
-      4) hs_want=1574400; rtg_want=1286400; tl="80" ;;
+      0) hs_want=1248000; rtg_want=1000000; tl="80" ;;
+      4) hs_want=1574400; rtg_want=940800; tl="80" ;;
       7)
         hs_want=1632000
-        rtg_want=1305600
+        rtg_want=0
         p7max=$(cat "$pdir/cpuinfo_max_freq" 2>/dev/null)
         if [ -n "$p7max" ] && [ "$p7max" -ge 2841600 ] 2>/dev/null; then
           tl="80 2841600:99"
@@ -434,7 +435,11 @@ apply_walt_gov() {
         ;;
     esac
     hs=$(clamp_freq_to_policy "$hs_want" "$pdir")
-    rtg=$(clamp_freq_to_policy "$rtg_want" "$pdir")
+    if [ "$rtg_want" -eq 0 ]; then
+      rtg=0
+    else
+      rtg=$(clamp_freq_to_policy "$rtg_want" "$pdir")
+    fi
     dir="$pdir/walt"
     if ! wait_for_dir "$dir"; then
       report_error "ERR missing $dir after governor=walt"
@@ -443,7 +448,7 @@ apply_walt_gov() {
       continue
     fi
     write_check "$dir/up_rate_limit_us" 0
-    write_check "$dir/down_rate_limit_us" 10000
+    write_check "$dir/down_rate_limit_us" 2000
     write_check "$dir/pl" 1
     write_check "$dir/hispeed_freq" "$hs"
     write_optional_check "$dir/rtg_boost_freq" "$rtg"
@@ -513,6 +518,7 @@ restore_baseline() {
   write_migrate_pair /proc/sys/walt/sched_upmigrate "95 95" /proc/sys/walt/sched_downmigrate "85 85"
   write_migrate_pair /proc/sys/walt/sched_group_upmigrate 400 /proc/sys/walt/sched_group_downmigrate 380
   write_check /proc/sys/walt/sched_coloc_downmigrate_ns 0
+  write_optional_check /proc/sys/walt/sched_conservative_pl 0
   write_check /proc/sys/walt/sched_boost 1
   write_check /proc/sys/walt/input_boost/input_boost_freq "0 0 0 0 0 0 0 0"
   write_check /proc/sys/walt/input_boost/input_boost_ms 40

@@ -466,6 +466,24 @@ echo "errors=$ERR waits=$waits"
                 self.assertEqual((bus / "L3/boost_freq").read_text().strip(), "300000")
                 self.assertEqual((bus / "DDRQOS/boost_freq").read_text().strip(), "0")
 
+    def test_515_walt_defaults_avoid_aggressive_clamping(self) -> None:
+        active = "\n".join(active_lines(POST_BOOT_515))
+        self.assertIn(
+            "write_optional_check /proc/sys/walt/sched_conservative_pl 1",
+            active,
+        )
+        self.assertIn(
+            'write_optional_check /proc/sys/walt/sched_util_busy_hyst_cpu_util "15 15 15 15 15 15 15 15"',
+            active,
+        )
+        self.assertIn(
+            'write_optional_check /proc/sys/walt/sched_util_busy_hyst_cpu_ns "5000000 5000000 5000000 5000000 5000000 5000000 5000000 2000000"',
+            active,
+        )
+        self.assertIn('write_check "$dir/down_rate_limit_us" 2000', active)
+        self.assertIn("rtg_want=0", active)
+        self.assertIn('if [ "$rtg_want" -eq 0 ]; then', active)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,10 +9,15 @@ vendor_dlkm-layout Linux 5.15 ROMs:
   - Shares one ARM64 Image across both boards.
   - Selects board DTB and gzip-compressed ext4 vendor_dlkm image at flash
     time via ro.boot.prjname (19805 or 20061).
-  - Preserves the installed boot ramdisk (including KernelSU LKM
-    ksuinit/kernelsu.ko and fstab.qcom), strips any legacy 'bootconfig'
-    cmdline token / #BOOTCONFIG ramdisk trailer, and verifies vendor_dlkm
-    SHA-256 readback before flashing Boot v2.
+  - By default bundles matched KernelSU LKM assets (ksuinit + kernelsu.ko),
+    verifies kernelsu.ko modversions ABI against core vmlinux.symvers at
+    pack time, and auto-injects/updates KernelSU LKM into the target boot
+    ramdisk (preserving /init.real when already present and refusing
+    Magisk-patched boots). Pass --no-ksu-lkm to opt out and keep existing
+    ramdisk init untouched.
+  - Strips any legacy 'bootconfig' cmdline token / #BOOTCONFIG ramdisk
+    trailer, and verifies vendor_dlkm SHA-256 readback before flashing
+    Boot v2.
 """
 
 from __future__ import annotations
@@ -34,16 +39,27 @@ from pathlib import Path
 from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPT_DIR.parents[1]
+DEFAULT_KSU_LKM_DIR = REPO_ROOT / "out/assets/ksu-lkm"
 sys.path.insert(0, str(SCRIPT_DIR))
 
 from boot_v2 import parse_boot_v2, validate_arm64_image  # noqa: E402
+from elf_abi import (  # noqa: E402
+    evaluate_abi_closure,
+    load_vmlinux_symvers,
+    parse_elf64_ko,
+)
 from export_kernel_bundle import _inspect_boot_image  # noqa: E402
-from pack_boot import decompress_ramdisk  # noqa: E402
+from pack_boot import decompress_ramdisk, parse_cpio  # noqa: E402
 
 FDT_MAGIC = b"\xd0\x0d\xfe\xed"
+ELF_MAGIC = b"\x7fELF"
+EM_AARCH64 = 183
 EXT4_SUPER_MAGIC = 0xEF53
 EXT4_MAGIC_OFFSET = 1024 + 56
 ZIP_FIXED_DATETIME = (2027, 1, 1, 0, 0, 0)
+KSUINIT_ZIP_PATH = "ksu-lkm/ksuinit"
+KSU_KO_ZIP_PATH = "ksu-lkm/kernelsu.ko"
 
 REQUIRED_TEMPLATE_FILES = (
     "META-INF/com/google/android/update-binary",
@@ -131,6 +147,63 @@ def validate_ak3_template(template_dir: Path) -> None:
             raise AnyKernelPackError(f"AnyKernel3 template missing required file: {rel}")
 
 
+def validate_ksu_lkm(
+    ksu_lkm_dir: Path,
+    *,
+    vmlinux_symvers: Path | None = None,
+) -> dict[str, Any]:
+    """Validate KernelSU LKM assets (ksuinit + kernelsu.ko) and optional ABI closure."""
+    if ksu_lkm_dir.is_symlink() or not ksu_lkm_dir.is_dir():
+        raise AnyKernelPackError(f"KSU LKM directory is missing or is a symlink: {ksu_lkm_dir}")
+
+    ksuinit_path = ksu_lkm_dir / "ksuinit"
+    ksu_ko_path = ksu_lkm_dir / "kernelsu.ko"
+    require_regular_file(ksuinit_path, "KSU LKM ksuinit")
+    require_regular_file(ksu_ko_path, "KSU LKM kernelsu.ko")
+
+    ksuinit_bytes = ksuinit_path.read_bytes()
+    if len(ksuinit_bytes) < 64 or ksuinit_bytes[:4] != ELF_MAGIC or ksuinit_bytes[4] != 2 or ksuinit_bytes[5] != 1:
+        raise AnyKernelPackError(f"ksuinit is not a valid ELF64 little-endian binary: {ksuinit_path}")
+    e_machine = struct.unpack_from("<H", ksuinit_bytes, 18)[0]
+    if e_machine != EM_AARCH64:
+        raise AnyKernelPackError(
+            f"ksuinit ELF machine mismatch (got {e_machine}, expected {EM_AARCH64}/AArch64): {ksuinit_path}"
+        )
+
+    ksu_ko_bytes = ksu_ko_path.read_bytes()
+    try:
+        ko_info = parse_elf64_ko(ksu_ko_bytes)
+    except ValueError as exc:
+        raise AnyKernelPackError(f"invalid kernelsu.ko ({ksu_ko_path}): {exc}") from exc
+    if not ko_info["has_symtab"]:
+        raise AnyKernelPackError(f"kernelsu.ko lacks symbol table: {ksu_ko_path}")
+    if not ko_info["versions"]:
+        raise AnyKernelPackError(f"kernelsu.ko lacks modversions __versions table: {ksu_ko_path}")
+
+    abi_verified = False
+    if vmlinux_symvers is not None:
+        try:
+            symvers = load_vmlinux_symvers(vmlinux_symvers)
+        except ValueError as exc:
+            raise AnyKernelPackError(f"invalid vmlinux.symvers ({vmlinux_symvers}): {exc}") from exc
+        abi = evaluate_abi_closure(symvers, {"kernelsu.ko": ko_info})
+        if not abi["ok"]:
+            raise AnyKernelPackError(
+                "kernelsu.ko ABI mismatch against core vmlinux.symvers "
+                f"(missing={abi['missing'][:5]}, crc_mismatches={abi['unexpected_crc_mismatches'][:5]})"
+            )
+        abi_verified = True
+
+    return {
+        "ksuinit_bytes": ksuinit_bytes,
+        "ksu_ko_bytes": ksu_ko_bytes,
+        "ksuinit_sha256": sha256_bytes(ksuinit_bytes),
+        "ksu_ko_sha256": sha256_bytes(ksu_ko_bytes),
+        "versions_count": len(ko_info["versions"]),
+        "abi_verified": abi_verified,
+    }
+
+
 def build_anykernel_sh(
     *,
     kernel_release: str,
@@ -140,16 +213,65 @@ def build_anykernel_sh(
     findx3_gz_sha: str,
     findx3_raw_sha: str,
     findx3_raw_size: int,
+    ksuinit_sha: str | None = None,
+    ksu_ko_sha: str | None = None,
     author: str = "Bruce Teng",
 ) -> str:
     """Render the dual-device AnyKernel3 installer script."""
+    if (ksuinit_sha is None) != (ksu_ko_sha is None):
+        raise AnyKernelPackError("ksuinit_sha and ksu_ko_sha must be provided together")
+    ksu_enabled = ksuinit_sha is not None and ksu_ko_sha is not None
+    mode_tag = "vendor_dlkm + KSU LKM" if ksu_enabled else "vendor_dlkm"
+
+    ksu_verify_block = ""
+    ksu_inject_block = ""
+    flash_banner = 'ui_print "Flashing Boot v2 ($BOARD, bootconfig-free)...";'
+    flash_comment = "### 6. Repack & flash Boot v2 (pure gzip ramdisk, no #BOOTCONFIG, KSU LKM preserved)"
+    if ksu_enabled:
+        ksu_verify_block = f"""
+[ -f "$home/{KSUINIT_ZIP_PATH}" ] || abort "Missing KernelSU payload: {KSUINIT_ZIP_PATH}";
+[ -f "$home/{KSU_KO_ZIP_PATH}" ] || abort "Missing KernelSU payload: {KSU_KO_ZIP_PATH}";
+KSUINIT_SHA="{ksuinit_sha}";
+KSU_KO_SHA="{ksu_ko_sha}";
+GOT_KSUINIT_SHA=$(sha256sum "$home/{KSUINIT_ZIP_PATH}" | awk '{{print $1}}');
+[ "$GOT_KSUINIT_SHA" = "$KSUINIT_SHA" ] || abort "ksuinit payload checksum mismatch ($GOT_KSUINIT_SHA != $KSUINIT_SHA).";
+GOT_KSU_KO_SHA=$(sha256sum "$home/{KSU_KO_ZIP_PATH}" | awk '{{print $1}}');
+[ "$GOT_KSU_KO_SHA" = "$KSU_KO_SHA" ] || abort "kernelsu.ko payload checksum mismatch ($GOT_KSU_KO_SHA != $KSU_KO_SHA).";
+"""
+        ksu_inject_block = f"""
+### 4b. Inject or update KernelSU LKM in boot ramdisk (before writing any partition)
+if $bin/magiskboot cpio "$split_img/ramdisk.cpio" "exists init.real" >/dev/null 2>&1; then
+  ui_print "Existing KernelSU LKM detected (preserving /init.real); updating ksuinit + kernelsu.ko...";
+else
+  MB_TEST_RC=0;
+  $bin/magiskboot cpio "$split_img/ramdisk.cpio" test >/dev/null 2>&1 || MB_TEST_RC=$?;
+  if [ $((MB_TEST_RC & 1)) -ne 0 ]; then
+    abort "Magisk-patched boot detected. Restore stock/non-Magisk boot before flashing KSU LKM zip.";
+  fi;
+  if ! $bin/magiskboot cpio "$split_img/ramdisk.cpio" "exists init" >/dev/null 2>&1; then
+    abort "Current boot ramdisk missing /init. Refusing to inject KernelSU LKM.";
+  fi;
+  ui_print "Injecting KernelSU LKM (backing up /init -> /init.real)...";
+  $bin/magiskboot cpio "$split_img/ramdisk.cpio" "mv init init.real" >/dev/null 2>&1 || abort "Failed to move /init to /init.real.";
+fi;
+$bin/magiskboot cpio "$split_img/ramdisk.cpio" \\
+  "add 0755 init $home/{KSUINIT_ZIP_PATH}" \\
+  "add 0755 kernelsu.ko $home/{KSU_KO_ZIP_PATH}" >/dev/null 2>&1 || abort "Failed to stage KernelSU LKM into ramdisk.";
+for ksu_req in init init.real kernelsu.ko; do
+  $bin/magiskboot cpio "$split_img/ramdisk.cpio" "exists $ksu_req" >/dev/null 2>&1 || abort "Post-inject ramdisk missing /$ksu_req.";
+done;
+ui_print "KernelSU LKM staged OK.";
+"""
+        flash_banner = 'ui_print "Flashing Boot v2 ($BOARD, bootconfig-free, KSU LKM)...";'
+        flash_comment = "### 6. Repack & flash Boot v2 (pure gzip ramdisk, no #BOOTCONFIG, KSU LKM injected)"
+
     return f"""### AnyKernel3 Ramdisk Mod Script
 ## SM8250 Linux 5.15 Unified Dual-Device Installer (OnePlus 8T + OPPO Find X3)
 
 ### AnyKernel setup
 # begin properties
 properties() {{ '
-kernel.string=SM8250 Linux {kernel_release} (kebab / findx3, vendor_dlkm) by {author}
+kernel.string=SM8250 Linux {kernel_release} (kebab / findx3, {mode_tag}) by {author}
 do.devicecheck=0
 do.modules=0
 do.systemless=0
@@ -265,10 +387,10 @@ ui_print "Detected device: $BOARD_NAME (slot=${{slot:-a-only}})";
 [ -f "$home/$DTB_REL" ] || abort "Missing DTB payload: $DTB_REL";
 [ -f "$home/$VDLKM_REL" ] || abort "Missing vendor_dlkm payload: $VDLKM_REL";
 
-### 2. Verify vendor_dlkm payload integrity & target block safety BEFORE touching any partition
+### 2. Verify payload integrity & target block safety BEFORE touching any partition
 GOT_GZ_SHA=$(sha256sum "$home/$VDLKM_REL" | awk '{{print $1}}');
 [ "$GOT_GZ_SHA" = "$VDLKM_GZ_SHA" ] || abort "vendor_dlkm payload checksum mismatch ($GOT_GZ_SHA != $VDLKM_GZ_SHA).";
-
+{ksu_verify_block}
 VDLKM_BLOCK=$(sm8250_find_vdlkm_block);
 [ "$VDLKM_BLOCK" ] || abort "vendor_dlkm$slot partition not found. This zip requires a vendor_dlkm-layout 5.15 ROM.";
 
@@ -300,7 +422,7 @@ cp -f "$home/$DTB_REL" "$home/dtb" || abort "Failed to stage $DTB_REL";
 sm8250_strip_cmdline_token "bootconfig";
 sm8250_ensure_cmdline_token "androidboot.vbmeta.device_state=unlocked";
 sm8250_ensure_cmdline_token "module_blacklist=mhi_pci_generic";
-
+{ksu_inject_block}
 ### 5. Flash vendor_dlkm image & verify SHA-256 readback
 ui_print "Flashing vendor_dlkm -> $VDLKM_BLOCK";
 blockdev --setrw "$VDLKM_BLOCK" 2>/dev/null || true;
@@ -311,8 +433,8 @@ READBACK_SHA=$(head -c "$VDLKM_RAW_SIZE" "$VDLKM_BLOCK" | sha256sum | awk '{{pri
 [ "$READBACK_SHA" = "$VDLKM_RAW_SHA" ] || abort "vendor_dlkm readback SHA-256 mismatch ($READBACK_SHA != $VDLKM_RAW_SHA).";
 ui_print "vendor_dlkm verified OK ($BOARD).";
 
-### 6. Repack & flash Boot v2 (pure gzip ramdisk, no #BOOTCONFIG, KSU LKM preserved)
-ui_print "Flashing Boot v2 ($BOARD, bootconfig-free)...";
+{flash_comment}
+{flash_banner}
 flash_boot;
 ## end boot install
 """
@@ -337,10 +459,14 @@ def resolve_release_inputs(
         core_dir = Path(manifest["core_dir"])
 
     kernel_image: Path | None = None
+    vmlinux_symvers: Path | None = None
     if core_dir is not None:
         candidate = core_dir / "arch/arm64/boot/Image"
         if candidate.is_file():
             kernel_image = candidate
+        sym_candidate = core_dir / "vmlinux.symvers"
+        if sym_candidate.is_file():
+            vmlinux_symvers = sym_candidate
 
     boards_doc = manifest.get("boards") or {}
     board_paths: dict[str, dict[str, Path]] = {}
@@ -374,6 +500,7 @@ def resolve_release_inputs(
     core_commit = str(manifest.get("core_commit") or manifest.get("head_commit") or "")
     return {
         "kernel_image": kernel_image,
+        "vmlinux_symvers": vmlinux_symvers,
         "core_commit": core_commit[:9] if core_commit else "",
         "kernel_release": str(manifest.get("kernel_release") or ""),
         "boards": board_paths,
@@ -390,6 +517,8 @@ def pack_anykernel3(
     kebab_vendor_dlkm: Path,
     findx3_vendor_dlkm: Path,
     out_zip: Path,
+    ksu_lkm_dir: Path | None = None,
+    vmlinux_symvers: Path | None = None,
     commit_tag: str = "",
     author: str = "Bruce Teng",
 ) -> dict[str, Any]:
@@ -401,6 +530,11 @@ def pack_anykernel3(
     findx3_dtb_bytes = validate_dtb(findx3_dtb, "findx3")
     kebab_vdlkm_raw = validate_ext4_image(kebab_vendor_dlkm, "kebab")
     findx3_vdlkm_raw = validate_ext4_image(findx3_vendor_dlkm, "findx3")
+    ksu_info = (
+        validate_ksu_lkm(ksu_lkm_dir, vmlinux_symvers=vmlinux_symvers)
+        if ksu_lkm_dir is not None
+        else None
+    )
 
     kebab_vdlkm_gz = gzip.compress(kebab_vdlkm_raw, compresslevel=6, mtime=0)
     findx3_vdlkm_gz = gzip.compress(findx3_vdlkm_raw, compresslevel=6, mtime=0)
@@ -418,20 +552,27 @@ def pack_anykernel3(
         findx3_gz_sha=findx3_gz_sha,
         findx3_raw_sha=findx3_raw_sha,
         findx3_raw_size=len(findx3_vdlkm_raw),
+        ksuinit_sha=ksu_info["ksuinit_sha256"] if ksu_info is not None else None,
+        ksu_ko_sha=ksu_info["ksu_ko_sha256"] if ksu_info is not None else None,
         author=author,
     )
 
     commit_suffix = f" (commit {commit_tag})" if commit_tag else ""
+    ksu_mode_line = (
+        "Mode: Boot v2 (bootconfig-free, 0-boot-ko) + ext4 vendor_dlkm + KernelSU LKM (auto-inject)\n"
+        if ksu_info is not None
+        else "Mode: Boot v2 (bootconfig-free, 0-boot-ko) + ext4 vendor_dlkm\n"
+    )
     version_txt = (
         f"SM8250 Linux {kernel_release}{commit_suffix}\n"
         "Targets: OnePlus 8T (kebab/19805) + OPPO Find X3 (findx3/20061)\n"
-        "Mode: Boot v2 (bootconfig-free, 0-boot-ko) + ext4 vendor_dlkm\n"
+        f"{ksu_mode_line}"
     )
 
-    input_resolved = {
-        p.resolve(strict=False)
-        for p in (kernel_image, kebab_dtb, findx3_dtb, kebab_vendor_dlkm, findx3_vendor_dlkm)
-    }
+    input_paths = [kernel_image, kebab_dtb, findx3_dtb, kebab_vendor_dlkm, findx3_vendor_dlkm]
+    if ksu_lkm_dir is not None:
+        input_paths.extend([ksu_lkm_dir / "ksuinit", ksu_lkm_dir / "kernelsu.ko"])
+    input_resolved = {p.resolve(strict=False) for p in input_paths}
     if out_zip.resolve(strict=False) in input_resolved:
         raise AnyKernelPackError(f"output path aliases an input file: {out_zip}")
 
@@ -481,11 +622,26 @@ def pack_anykernel3(
                 mode=0o644,
                 compress_type=zipfile.ZIP_STORED,
             )
+            if ksu_info is not None:
+                add_bytes(KSUINIT_ZIP_PATH, ksu_info["ksuinit_bytes"], mode=0o755)
+                add_bytes(KSU_KO_ZIP_PATH, ksu_info["ksu_ko_bytes"], mode=0o644)
 
         os.replace(tmp_zip, out_zip)
     except Exception:
         tmp_zip.unlink(missing_ok=True)
         raise
+
+    ksu_report: dict[str, Any] = {"enabled": False}
+    if ksu_info is not None:
+        ksu_report = {
+            "enabled": True,
+            "ksuinit_size": len(ksu_info["ksuinit_bytes"]),
+            "ksuinit_sha256": ksu_info["ksuinit_sha256"],
+            "kernelsu_ko_size": len(ksu_info["ksu_ko_bytes"]),
+            "kernelsu_ko_sha256": ksu_info["ksu_ko_sha256"],
+            "versions_count": ksu_info["versions_count"],
+            "abi_verified": ksu_info["abi_verified"],
+        }
 
     return {
         "zip_path": str(out_zip),
@@ -494,6 +650,7 @@ def pack_anykernel3(
         "zip_sha256": sha256_file(out_zip),
         "kernel_release": kernel_release,
         "kernel_sha256": sha256_bytes(kernel_bytes),
+        "ksu_lkm": ksu_report,
         "boards": {
             "kebab": {
                 "project_id": 19805,
@@ -515,11 +672,19 @@ def pack_anykernel3(
     }
 
 
+def _extract_ramdisk_map(boot_path: Path) -> dict[bytes, bytes]:
+    parsed = parse_boot_v2(boot_path.read_bytes())
+    cpio_bytes, _footer = decompress_ramdisk(parsed.ramdisk)
+    return {name: data for name, _fields, data in parse_cpio(cpio_bytes)}
+
+
 def verify_anykernel3_zip(
     zip_path: Path,
     *,
     magiskboot: Path | None = None,
     verify_boots: list[tuple[str, str, Path]] | None = None,
+    vmlinux_symvers: Path | None = None,
+    expect_ksu_lkm: bool | None = None,
 ) -> dict[str, Any]:
     """Verify zip integrity, embedded hashes, shell syntax, and optional magiskboot roundtrip."""
     require_regular_file(zip_path, "AnyKernel3 zip")
@@ -548,6 +713,18 @@ def verify_anykernel3_zip(
 
         ak_sh_path = ex_dir / "anykernel.sh"
         ak_text = ak_sh_path.read_text(encoding="utf-8")
+
+        has_ksuinit = KSUINIT_ZIP_PATH in names
+        has_ksu_ko = KSU_KO_ZIP_PATH in names
+        if has_ksuinit != has_ksu_ko:
+            raise AnyKernelPackError(
+                f"incomplete KSU LKM payload in zip (ksuinit={has_ksuinit}, kernelsu.ko={has_ksu_ko})"
+            )
+        has_ksu_lkm = has_ksuinit and has_ksu_ko
+        if expect_ksu_lkm is not None and has_ksu_lkm != expect_ksu_lkm:
+            raise AnyKernelPackError(
+                f"zip KSU LKM presence mismatch (got {has_ksu_lkm}, expected {expect_ksu_lkm})"
+            )
 
         # 1. Shell syntax checks
         shells_checked: list[str] = []
@@ -579,7 +756,18 @@ def verify_anykernel3_zip(
             if f'VDLKM_RAW_SIZE="{len(raw_bytes)}"' not in ak_text:
                 raise AnyKernelPackError(f"{board} VDLKM_RAW_SIZE mismatch in anykernel.sh")
 
-        # 3. Optional host magiskboot unpack -> replace -> repack roundtrip checks
+        ksu_ksuinit_bytes = b""
+        ksu_ko_bytes = b""
+        if has_ksu_lkm:
+            ksu_verified = validate_ksu_lkm(ex_dir / "ksu-lkm", vmlinux_symvers=vmlinux_symvers)
+            ksu_ksuinit_bytes = ksu_verified["ksuinit_bytes"]
+            ksu_ko_bytes = ksu_verified["ksu_ko_bytes"]
+            if f'KSUINIT_SHA="{ksu_verified["ksuinit_sha256"]}"' not in ak_text:
+                raise AnyKernelPackError("KSUINIT_SHA mismatch in anykernel.sh")
+            if f'KSU_KO_SHA="{ksu_verified["ksu_ko_sha256"]}"' not in ak_text:
+                raise AnyKernelPackError("KSU_KO_SHA mismatch in anykernel.sh")
+
+        # 3. Optional host magiskboot unpack -> replace (+ KSU LKM inject) -> repack roundtrip checks
         magiskboot_results: list[dict[str, Any]] = []
         if verify_boots:
             if magiskboot is None or not magiskboot.is_file():
@@ -591,6 +779,7 @@ def verify_anykernel3_zip(
                 if board not in BOARD_SPECS:
                     raise AnyKernelPackError(f"unsupported verify-boot board: {board}")
                 require_regular_file(boot_src, f"verify boot ({board}/{variant})")
+                src_ramdisk_map = _extract_ramdisk_map(boot_src)
                 expected_dtb = ex_dir / "boards" / board / BOARD_SPECS[board]["dtb_name"]
                 expected_dtb_sha = sha256_file(expected_dtb)
                 with tempfile.TemporaryDirectory(prefix=f"ak3-mb-{board}-") as mbd:
@@ -622,6 +811,41 @@ def verify_anykernel3_zip(
                             updated_lines.append(ln)
                     hdr_path.write_text("\n".join(updated_lines) + "\n", encoding="utf-8")
 
+                    if has_ksu_lkm:
+                        exists_ir = subprocess.run(
+                            [str(magiskboot), "cpio", "ramdisk.cpio", "exists init.real"],
+                            cwd=wd,
+                            capture_output=True,
+                        ).returncode
+                        if exists_ir != 0:
+                            mb_test = subprocess.run(
+                                [str(magiskboot), "cpio", "ramdisk.cpio", "test"],
+                                cwd=wd,
+                                capture_output=True,
+                            ).returncode
+                            if (mb_test & 1) != 0:
+                                raise AnyKernelPackError(
+                                    f"{board}/{variant}: Magisk-patched boot refused under KSU LKM injection"
+                                )
+                            subprocess.run(
+                                [str(magiskboot), "cpio", "ramdisk.cpio", "mv init init.real"],
+                                cwd=wd,
+                                check=True,
+                                capture_output=True,
+                            )
+                        subprocess.run(
+                            [
+                                str(magiskboot),
+                                "cpio",
+                                "ramdisk.cpio",
+                                f"add 0755 init {ex_dir / KSUINIT_ZIP_PATH}",
+                                f"add 0755 kernelsu.ko {ex_dir / KSU_KO_ZIP_PATH}",
+                            ],
+                            cwd=wd,
+                            check=True,
+                            capture_output=True,
+                        )
+
                     boot_out = wd / "boot-new.img"
                     subprocess.run(
                         [str(magiskboot), "repack", str(boot_in), str(boot_out)],
@@ -643,9 +867,10 @@ def verify_anykernel3_zip(
                         raise AnyKernelPackError(
                             f"{board}/{variant}: non-empty ramdisk footer ({len(footer)} B)"
                         )
+                    expected_post_variant = "ksu" if has_ksu_lkm else variant
                     insp, _, warns = _inspect_boot_image(
                         boot_out,
-                        variant,
+                        expected_post_variant,
                         allow_zero_boot_ko=True,
                         expected_slotselect=BOARD_SPECS[board]["expected_slotselect"],
                     )
@@ -655,12 +880,34 @@ def verify_anykernel3_zip(
                         )
                     if warns:
                         raise AnyKernelPackError(f"{board}/{variant}: inspect warnings: {warns}")
+
+                    if has_ksu_lkm:
+                        out_ramdisk_map = {n: d for n, _f, d in parse_cpio(_cpio)}
+                        expected_init_real = (
+                            src_ramdisk_map[b"init.real"]
+                            if b"init.real" in src_ramdisk_map
+                            else src_ramdisk_map[b"init"]
+                        )
+                        if out_ramdisk_map.get(b"init.real") != expected_init_real:
+                            raise AnyKernelPackError(
+                                f"{board}/{variant}: /init.real was corrupted during KSU LKM injection"
+                            )
+                        if out_ramdisk_map.get(b"init") != ksu_ksuinit_bytes:
+                            raise AnyKernelPackError(
+                                f"{board}/{variant}: /init does not match bundled ksuinit"
+                            )
+                        if out_ramdisk_map.get(b"kernelsu.ko") != ksu_ko_bytes:
+                            raise AnyKernelPackError(
+                                f"{board}/{variant}: /kernelsu.ko does not match bundled kernelsu.ko"
+                            )
+
                     magiskboot_results.append({
                         "board": board,
-                        "variant": variant,
+                        "source_variant": variant,
                         "source": boot_src.name,
                         "repacked_size": boot_out.stat().st_size,
                         "ksu_mode": insp["ksu_mode"],
+                        "init_real_preserved": has_ksu_lkm,
                         "bootconfig_required": False,
                         "vendor_dlkm_fstab": True,
                     })
@@ -668,6 +915,7 @@ def verify_anykernel3_zip(
     return {
         "ok": True,
         "zip_entries": len(names),
+        "ksu_lkm_bundled": has_ksu_lkm,
         "shells_checked": shells_checked,
         "magiskboot_checks": magiskboot_results,
     }
@@ -718,6 +966,22 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--findx3-dtb", type=Path, help="Explicit path to kona-v2.1-20061.dtb")
     ap.add_argument("--kebab-vendor-dlkm", type=Path, help="Explicit path to kebab ext4 vendor_dlkm.img")
     ap.add_argument("--findx3-vendor-dlkm", type=Path, help="Explicit path to findx3 ext4 vendor_dlkm.img")
+    ap.add_argument(
+        "--ksu-lkm-dir",
+        type=Path,
+        default=Path(os.environ["KSU_LKM_DIR"]) if os.environ.get("KSU_LKM_DIR") else None,
+        help="Directory containing ksuinit and kernelsu.ko to bundle and auto-inject (or set KSU_LKM_DIR; defaults to out/assets/ksu-lkm)",
+    )
+    ap.add_argument(
+        "--no-ksu-lkm",
+        action="store_true",
+        help="Do not bundle KernelSU LKM assets; preserve existing boot ramdisk init as-is",
+    )
+    ap.add_argument(
+        "--vmlinux-symvers",
+        type=Path,
+        help="Optional vmlinux.symvers for kernelsu.ko ABI CRC verification (auto-discovered from --core-dir)",
+    )
     ap.add_argument("--commit", type=str, default="", help="Short commit tag for default zip name / version")
     ap.add_argument("--author", type=str, default="Bruce Teng", help="Author label in kernel.string")
     ap.add_argument("--out", type=Path, help="Output AnyKernel3 .zip path")
@@ -758,9 +1022,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.release_dir is not None:
         discovered = resolve_release_inputs(args.release_dir, core_dir_override=args.core_dir)
     elif args.core_dir is not None:
-        discovered = {"kernel_image": args.core_dir / "arch/arm64/boot/Image"}
+        sym_candidate = args.core_dir / "vmlinux.symvers"
+        discovered = {
+            "kernel_image": args.core_dir / "arch/arm64/boot/Image",
+            "vmlinux_symvers": sym_candidate if sym_candidate.is_file() else None,
+        }
 
     kernel_image = args.kernel_image or discovered.get("kernel_image")
+    vmlinux_symvers = args.vmlinux_symvers or discovered.get("vmlinux_symvers")
     kebab_dtb = args.kebab_dtb or (discovered.get("boards", {}).get("kebab", {}).get("dtb"))
     findx3_dtb = args.findx3_dtb or (discovered.get("boards", {}).get("findx3", {}).get("dtb"))
     kebab_vdlkm = args.kebab_vendor_dlkm or (
@@ -770,6 +1039,21 @@ def main(argv: list[str] | None = None) -> int:
         discovered.get("boards", {}).get("findx3", {}).get("vendor_dlkm")
     )
     commit_tag = args.commit or discovered.get("core_commit") or ""
+
+    if args.no_ksu_lkm and args.ksu_lkm_dir is not None:
+        ap.error("--no-ksu-lkm cannot be combined with --ksu-lkm-dir / KSU_LKM_DIR")
+
+    ksu_lkm_dir: Path | None = None
+    if not args.no_ksu_lkm:
+        if args.ksu_lkm_dir is not None:
+            ksu_lkm_dir = args.ksu_lkm_dir
+        elif (DEFAULT_KSU_LKM_DIR / "ksuinit").is_file() and (DEFAULT_KSU_LKM_DIR / "kernelsu.ko").is_file():
+            ksu_lkm_dir = DEFAULT_KSU_LKM_DIR
+        else:
+            ap.error(
+                f"KSU LKM assets not found at {DEFAULT_KSU_LKM_DIR}; "
+                "pass --ksu-lkm-dir (or KSU_LKM_DIR), or pass --no-ksu-lkm to disable KSU bundling"
+            )
 
     missing_args = [
         name
@@ -801,6 +1085,8 @@ def main(argv: list[str] | None = None) -> int:
         kebab_vendor_dlkm=kebab_vdlkm,
         findx3_vendor_dlkm=findx3_vdlkm,
         out_zip=out_zip,
+        ksu_lkm_dir=ksu_lkm_dir,
+        vmlinux_symvers=vmlinux_symvers,
         commit_tag=commit_tag,
         author=args.author,
     )
@@ -816,6 +1102,8 @@ def main(argv: list[str] | None = None) -> int:
             out_zip,
             magiskboot=args.magiskboot,
             verify_boots=vboots if args.magiskboot is not None else None,
+            vmlinux_symvers=vmlinux_symvers,
+            expect_ksu_lkm=ksu_lkm_dir is not None,
         )
 
     if args.update_sha256sums:

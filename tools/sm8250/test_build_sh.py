@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Host-side regression tests for the DTB/pack-boot shell entry points."""
 
+import json
 import os
 import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+
+import test_pack_anykernel3 as ak3_test
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -264,6 +267,134 @@ class BuildShellTests(unittest.TestCase):
             self.assertNotIn("unknown pack-boot argument", none_bc.stderr)
             self.assertNotIn("invalid choice", none_bc.stderr)
             self.assertIn("unsupported stock summary schema", none_bc.stderr)
+
+    def run_pack_ak3(
+        self, *args: str, env_extra: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        env = os.environ.copy()
+        env.pop("OPLUS_TARGET", None)
+        env.pop("AK3_TEMPLATE", None)
+        env.pop("KSU_LKM_DIR", None)
+        env.pop("MAGISKBOOT", None)
+        if env_extra:
+            env.update(env_extra)
+        return subprocess.run(
+            [str(BUILD_SH), "pack-ak3", *args],
+            cwd=ROOT,
+            env=env,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+
+    def test_pack_ak3_forwards_arguments_and_env(self) -> None:
+        help_res = self.run_pack_ak3("--help")
+        self.assertEqual(help_res.returncode, 0, help_res.stderr)
+        self.assertIn("--ak3-template", help_res.stdout)
+        self.assertIn("--release-dir", help_res.stdout)
+        self.assertIn("--ksu-lkm-dir", help_res.stdout)
+        self.assertIn("--no-ksu-lkm", help_res.stdout)
+        self.assertIn("--vmlinux-symvers", help_res.stdout)
+        self.assertIn("--magiskboot", help_res.stdout)
+
+        usage_res = subprocess.run(
+            [str(BUILD_SH), "help"],
+            cwd=ROOT,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+        self.assertEqual(usage_res.returncode, 0, usage_res.stderr)
+        self.assertIn("KSU_LKM_DIR", usage_res.stdout)
+
+        missing_tpl = self.run_pack_ak3("--release-dir", "/nonexistent")
+        self.assertEqual(missing_tpl.returncode, 2)
+        self.assertNotIn("Unknown command", missing_tpl.stderr)
+        self.assertNotIn("OPLUS_TARGET", missing_tpl.stderr)
+        self.assertIn("--ak3-template", missing_tpl.stderr)
+
+        with tempfile.TemporaryDirectory(prefix="sm8250-buildsh-ak3-") as tmp:
+            root = Path(tmp)
+            tpl = ak3_test.make_synthetic_template(root)
+            core_dir = root / "core-abcdef123"
+            img_path = core_dir / "arch/arm64/boot/Image"
+            img_path.parent.mkdir(parents=True)
+            img_path.write_bytes(ak3_test.make_synthetic_kernel("5.15.197-o-gabcdef123456"))
+            ksu_dir, symvers_text = ak3_test.make_synthetic_ksu_lkm(root)
+            (core_dir / "vmlinux.symvers").write_text(symvers_text, encoding="utf-8")
+
+            rel_dir = root / "release-test"
+            kebab_dtb = rel_dir / "dtb/kebab/kona-v2.1-19805.dtb"
+            findx3_dtb = rel_dir / "dtb/findx3/kona-v2.1-20061.dtb"
+            kebab_dtb.parent.mkdir(parents=True)
+            findx3_dtb.parent.mkdir(parents=True)
+            kebab_dtb.write_bytes(ak3_test.make_synthetic_dtb(b"kebab"))
+            findx3_dtb.write_bytes(ak3_test.make_synthetic_dtb(b"findx3"))
+
+            kebab_vdlkm = rel_dir / "vendor_dlkm-kebab-5.15.197-abcdef123.img"
+            findx3_vdlkm = rel_dir / "vendor_dlkm-findx3-5.15.197-abcdef123.img"
+            kebab_vdlkm.write_bytes(ak3_test.make_synthetic_ext4(b"kebab"))
+            findx3_vdlkm.write_bytes(ak3_test.make_synthetic_ext4(b"findx3"))
+
+            manifest = {
+                "core_commit": "abcdef123" + "0" * 31,
+                "kernel_release": "5.15.197-o-gabcdef123456",
+                "core_dir": str(core_dir),
+                "boards": {
+                    "kebab": {
+                        "dtb": {"out_dtb": str(kebab_dtb)},
+                        "vendor_dlkm": {"path": str(kebab_vdlkm)},
+                    },
+                    "findx3": {
+                        "dtb": {"out_dtb": str(findx3_dtb)},
+                        "vendor_dlkm": {"path": str(findx3_vdlkm)},
+                    },
+                },
+            }
+            (rel_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+            bad_rel = self.run_pack_ak3(
+                "--ak3-template", str(tpl),
+                "--release-dir", str(root / "missing-rel"),
+            )
+            self.assertEqual(bad_rel.returncode, 2)
+            self.assertIn("release directory does not exist", bad_rel.stderr)
+
+            out_zip = root / "forwarded-ak3.zip"
+            res = self.run_pack_ak3(
+                "--release-dir", str(rel_dir),
+                "--out", str(out_zip),
+                "--update-sha256sums",
+                env_extra={
+                    "AK3_TEMPLATE": str(tpl),
+                    "KSU_LKM_DIR": str(ksu_dir),
+                },
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            report = json.loads(res.stdout)
+            self.assertTrue(report["verify"]["ok"])
+            self.assertTrue(report["verify"]["ksu_lkm_bundled"])
+            self.assertTrue(report["pack"]["ksu_lkm"]["enabled"])
+            self.assertTrue(report["pack"]["ksu_lkm"]["abi_verified"])
+            self.assertTrue(out_zip.is_file())
+            self.assertEqual(Path(report["pack"]["zip_path"]), out_zip)
+            sha_text = (root / "SHA256SUMS").read_text(encoding="utf-8")
+            self.assertIn(f"{report['pack']['zip_sha256']}  {out_zip.name}", sha_text)
+
+            noksu_zip = root / "forwarded-ak3-noksu.zip"
+            res_noksu = self.run_pack_ak3(
+                "--release-dir", str(rel_dir),
+                "--no-ksu-lkm",
+                "--out", str(noksu_zip),
+                env_extra={"AK3_TEMPLATE": str(tpl)},
+            )
+            self.assertEqual(res_noksu.returncode, 0, res_noksu.stderr)
+            rep_noksu = json.loads(res_noksu.stdout)
+            self.assertTrue(rep_noksu["verify"]["ok"])
+            self.assertFalse(rep_noksu["verify"]["ksu_lkm_bundled"])
+            self.assertFalse(rep_noksu["pack"]["ksu_lkm"]["enabled"])
 
 
 if __name__ == "__main__":

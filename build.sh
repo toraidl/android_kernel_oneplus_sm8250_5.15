@@ -39,11 +39,13 @@ Commands:
                     Kebab opt-in: --disable-gpu-coresight --kernel-config PATH
   pack-boot         Pack with a raw kernel Image or a pinned 5.15 donor boot
                     Use --native-modules with --kernel-image and --vmlinux-symvers
+  pack-ak3          Pack & verify dual-device (kebab + findx3) AnyKernel3 zip
   help              Show this message
 
 Environment overrides:
   OPLUS_TARGET, KDIR (verified core O= output), MODULES_OUT, CLANG_PATH,
-  KERNEL_OUT, JOBS, DTC, CPP, FDTOVERLAY, STOCK_DIR, DTB_OUT_DIR, MIGRATION_DIR
+  KERNEL_OUT, JOBS, DTC, CPP, FDTOVERLAY, STOCK_DIR, DTB_OUT_DIR, MIGRATION_DIR,
+  AK3_TEMPLATE, KSU_LKM_DIR, MAGISKBOOT
   OPLUS_FEATURE_SELINUX_ENFORCING, OPLUS_FEATURE_KSU, OPLUS_FEATURE_KMSG_WB
   OPLUS_FEATURE_HYBRIDSWAP
   OPLUS_FEATURE_TOUCH_SYNA, OPLUS_FEATURE_TOUCH_SEC
@@ -1111,6 +1113,10 @@ cmd_pack_boot() {
 	python3 -B "${pack_args[@]}"
 }
 
+cmd_pack_ak3() {
+	python3 -B "$ROOT_DIR/tools/sm8250/pack_anykernel3.py" "$@"
+}
+
 cmd="${1:-help}"
 shift || true
 
@@ -1131,6 +1137,7 @@ dtb)           cmd_dtb "$@" ;;
 extract-stock) cmd_extract_stock "$@" ;;
 dt-migrate)    cmd_dt_migrate "$@" ;;
 pack-boot)     cmd_pack_boot "$@" ;;
+pack-ak3)      cmd_pack_ak3 "$@" ;;
 help|-h|--help) usage ;;
 *)
 	echo "Unknown command: $cmd" >&2

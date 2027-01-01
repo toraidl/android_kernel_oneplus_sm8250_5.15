@@ -252,6 +252,19 @@ class BuildShellTests(unittest.TestCase):
             self.assertEqual(bad_ramdisk.returncode, 2)
             self.assertIn("--stock-ramdisk requires --base-boot", bad_ramdisk.stderr)
 
+            none_bc = self.run_pack(
+                "--stock-dir", str(dtb_dir),
+                "--stock-boot", str(dtb_dir / "stock.img"),
+                "--bootconfig-profile", "none",
+                "--kernel-image", str(dtb_dir / "Image"),
+                "--zero-boot-modules",
+                "--dtb", str(dtb),
+                "--validate-only",
+            )
+            self.assertNotIn("unknown pack-boot argument", none_bc.stderr)
+            self.assertNotIn("invalid choice", none_bc.stderr)
+            self.assertIn("unsupported stock summary schema", none_bc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

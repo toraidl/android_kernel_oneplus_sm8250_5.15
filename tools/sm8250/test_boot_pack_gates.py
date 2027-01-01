@@ -2,10 +2,19 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Host-only tests for ELF64 ABI gates, unified #BOOTCONFIG, and KSU LKM staging."""
 
+import gzip
+import hashlib
+import io
+import json
+from pathlib import Path
 import stat
 import struct
+import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
+from boot_v2 import build_boot_v2, compute_boot_id, parse_boot_v2
 import elf_abi
 import pack_boot
 
@@ -124,6 +133,15 @@ class BootPackGatesTests(unittest.TestCase):
         self.assertEqual(len(footer) % 4, 0)
         self.assertIn(
             "androidboot.vbmeta.device_state=unlocked",
+            pack_boot.UNIFIED_CMDLINE_TOKENS_NO_BOOTCONFIG,
+        )
+        self.assertNotIn("bootconfig", pack_boot.UNIFIED_CMDLINE_TOKENS_NO_BOOTCONFIG)
+        self.assertLessEqual(
+            len(" ".join(pack_boot.UNIFIED_CMDLINE_TOKENS_NO_BOOTCONFIG).encode("ascii")),
+            511,
+        )
+        self.assertIn(
+            "androidboot.vbmeta.device_state=unlocked",
             pack_boot.UNIFIED_CMDLINE_TOKENS,
         )
         self.assertLessEqual(
@@ -135,6 +153,156 @@ class BootPackGatesTests(unittest.TestCase):
         tampered[0] ^= 0xFF
         with self.assertRaisesRegex(ValueError, "checksum mismatch"):
             pack_boot.verify_bootconfig_footer(bytes(tampered))
+
+    def test_pack_boot_profile_none_strips_bootconfig_end_to_end(self) -> None:
+        page = 4096
+        kernel = b"\x00" * 56 + b"ARM\x64" + b"\x00" * 64 + b"Linux version 5.15.197-test "
+        init_fields = [1, stat.S_IFREG | 0o750, 0, 0, 1, 0, 5, 0, 0, 0, 0, 5, 0]
+        cpio_entries = [
+            (b"init", init_fields, b"stock"),
+            pack_boot.make_dir_entry(b"lib", 2),
+            pack_boot.make_dir_entry(b"lib/modules", 3),
+            pack_boot.make_dir_entry(b"lib/modules/5.15", 4),
+        ]
+        trailer = [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, len(pack_boot.TRAILER) + 1, 0]
+        cpio = (
+            b"".join(pack_boot.build_cpio_record(n, f, d) for n, f, d in cpio_entries)
+            + pack_boot.build_cpio_record(pack_boot.TRAILER, trailer, b"")
+        )
+        gz = gzip.compress(cpio, compresslevel=9, mtime=0)
+        old_footer = pack_boot.build_bootconfig_footer('kernel.audit = "0"\n')
+        stock_ramdisk = gz + b"\x00" * (-len(gz) % 4) + old_footer
+        dtb = b"\xd0\x0d\xfe\xed" + b"\x00" * 60
+        hdr = bytearray(page)
+        struct.pack_into(
+            "<8s10I",
+            hdr,
+            0,
+            b"ANDROID!",
+            len(kernel),
+            0,
+            len(stock_ramdisk),
+            0,
+            0,
+            0,
+            0,
+            page,
+            2,
+            0,
+        )
+        struct.pack_into("<I", hdr, 1644, 1660)
+        struct.pack_into("<I", hdr, 1648, len(dtb))
+        hdr[576:608] = compute_boot_id(
+            kernel=kernel, ramdisk=stock_ramdisk, second=b"", recovery_dtbo=b"", dtb=dtb
+        )
+        template = (
+            bytes(hdr)
+            + kernel
+            + b"\x00" * (-len(kernel) % page)
+            + stock_ramdisk
+            + b"\x00" * (-len(stock_ramdisk) % page)
+            + dtb
+        )
+        stock_boot = build_boot_v2(
+            template,
+            kernel=kernel,
+            ramdisk=stock_ramdisk,
+            second=b"",
+            recovery_dtbo=b"",
+            dtb=dtb,
+            cmdline="androidboot.hardware=qcom bootconfig",
+        )
+        with tempfile.TemporaryDirectory(prefix="sm8250-none-bc-") as td:
+            root = Path(td)
+            stock_boot_p = root / "stock-boot.img"
+            kernel_p = root / "Image"
+            dtb_p = root / "kona-v2.1-19805.dtb"
+            summary_p = root / "stock-summary.json"
+            mig_p = root / "dtb-report.json"
+            out_p = root / "out-none.img"
+            rep_p = root / "out-none.json"
+            stock_boot_p.write_bytes(stock_boot)
+            kernel_p.write_bytes(kernel)
+            dtb_p.write_bytes(dtb)
+            summary_p.write_text("{}", encoding="utf-8")
+            mig_p.write_text("{}", encoding="utf-8")
+
+            stock_summary = {
+                "project_id": 19805,
+                "ab_slots": 1,
+                "partition": "kernel_log",
+                "stock_identity_sha256": "1" * 64,
+                "boot_container": {
+                    "size": len(stock_boot),
+                    "sha256": hashlib.sha256(stock_boot).hexdigest(),
+                    "page_size": page,
+                    "os_version": "0x0",
+                },
+                "dtbo": {"sha256": "2" * 64},
+            }
+            migration = {
+                "schema_version": 2,
+                "source_mode": "in-tree-dts",
+                "target": "kebab",
+                "project_id": 19805,
+                "fdtoverlay_check": "PASS",
+                "stock_dtbo_sha256": "2" * 64,
+                "out_dtb_sha256": hashlib.sha256(dtb).hexdigest(),
+            }
+
+            def run_pack(extra_args: list[str]) -> dict:
+                argv = [
+                    "pack_boot.py",
+                    "--board", "kebab",
+                    "--stock-boot", str(stock_boot_p),
+                    "--stock-summary", str(summary_p),
+                    "--dtb", str(dtb_p),
+                    "--dtb-report", str(mig_p),
+                    "--kernel-image", str(kernel_p),
+                    "--zero-boot-modules",
+                    "--bootconfig-profile", "none",
+                    *extra_args,
+                ]
+                buf = io.StringIO()
+                with (
+                    patch.object(sys, "argv", argv),
+                    patch.object(pack_boot, "validate_stock_summary", return_value=(stock_summary, {})),
+                    patch.object(pack_boot, "validate_migration_report", return_value=migration),
+                    patch.object(sys, "stdout", buf),
+                ):
+                    pack_boot.main()
+                return json.loads(buf.getvalue())
+
+            rep = run_pack([
+                "--enforcing", "yes",
+                "--cmdline-extra", "module_blacklist=mhi_pci_generic",
+                "--out", str(out_p),
+                "--report", str(rep_p),
+            ])
+            self.assertEqual(rep["bootconfig_profile"], "none")
+            self.assertEqual(rep["bootconfig"]["source"], "none")
+            self.assertEqual(rep["bootconfig"]["output_footer_size"], 0)
+            self.assertFalse(rep["gates"]["bootconfig_present"])
+            self.assertTrue(rep["gates"]["bootconfig_absent_clean"])
+            self.assertNotIn("bootconfig", rep["cmdline"].split())
+            self.assertIn("module_blacklist=mhi_pci_generic", rep["cmdline"].split())
+            self.assertNotIn("androidboot.selinux=permissive", rep["cmdline"].split())
+
+            parsed = parse_boot_v2(out_p.read_bytes())
+            self.assertTrue(parsed.boot_id_valid)
+            _cpio_out, footer_out = pack_boot.decompress_ramdisk(parsed.ramdisk)
+            self.assertEqual(footer_out, b"")
+            self.assertNotIn("bootconfig", parsed.cmdline.split())
+
+            # Permissive adds androidboot.selinux=permissive directly to cmdline.
+            rep_perm = run_pack(["--enforcing", "no", "--validate-only"])
+            self.assertIn("androidboot.selinux=permissive", rep_perm["cmdline"].split())
+            self.assertNotIn("bootconfig", rep_perm["cmdline"].split())
+            self.assertTrue(rep_perm["gates"]["bootconfig_absent_clean"])
+
+            # Passing 'bootconfig' in --cmdline-extra under profile none is rejected.
+            with self.assertRaisesRegex(ValueError, "forbids 'bootconfig'"):
+                run_pack(["--enforcing", "yes", "--cmdline-extra", "bootconfig", "--validate-only"])
 
     def test_ksu_lkm_overlay_and_cpio_mode_gate(self) -> None:
         init_fields = [1, stat.S_IFREG | 0o750, 0, 0, 1, 0, 5, 0, 0, 0, 0, 5, 0]

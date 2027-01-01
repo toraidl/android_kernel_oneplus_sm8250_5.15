@@ -111,11 +111,14 @@ def make_dir_entry(name: bytes, ino: int) -> tuple[bytes, list[int], bytes]:
 
 
 
-UNIFIED_CMDLINE_TOKENS = (
+UNIFIED_CMDLINE_TOKENS_NO_BOOTCONFIG = (
     "androidboot.hardware=qcom",
     "androidboot.memcg=1",
     "androidboot.usbcontroller=a600000.dwc3",
     "androidboot.vbmeta.device_state=unlocked",
+)
+
+UNIFIED_CMDLINE_TOKENS = UNIFIED_CMDLINE_TOKENS_NO_BOOTCONFIG + (
     "bootconfig",
 )
 
@@ -913,8 +916,8 @@ def main() -> None:
                     help="strip .debug* sections from staged .ko modules via llvm-strip")
     ap.add_argument("--llvm-strip", type=str,
                     help="llvm-strip executable (used with --strip-debug; defaults to PATH)")
-    ap.add_argument("--bootconfig-profile", choices=("default", "unified", "preserve"), default="default",
-                    help="default preserves legacy cmdline/136B bootconfig; unified emits 604B #BOOTCONFIG; preserve keeps --base-boot #BOOTCONFIG and cmdline")
+    ap.add_argument("--bootconfig-profile", choices=("default", "unified", "preserve", "none"), default="default",
+                    help="default preserves legacy cmdline/136B bootconfig; unified emits #BOOTCONFIG; preserve keeps --base-boot #BOOTCONFIG and cmdline; none emits pure Boot v2 without #BOOTCONFIG (relies on CONFIG_CMDLINE_EXTEND=y)")
     ap.add_argument("--cmdline-extra", action="append", default=[],
                     help="append an extra kernel cmdline token (repeatable)")
     ap.add_argument("--ksu-lkm", action="store_true",
@@ -1183,7 +1186,11 @@ def main() -> None:
         stdout=subprocess.PIPE,
         check=True,
     ).stdout
-    if args.bootconfig_profile == "unified":
+    if args.bootconfig_profile == "none":
+        bc_footer = b""
+        bc_footer_source = "none"
+        new_ramdisk = new_rd_gz
+    elif args.bootconfig_profile == "unified":
         bc_footer = build_bootconfig_footer(build_unified_bootconfig_text(args.enforcing))
         bc_footer_source = "generated-unified"
         gz_pad = b"\x00" * (-len(new_rd_gz) % 4)
@@ -1215,7 +1222,17 @@ def main() -> None:
         allow_gz_pad=(args.bootconfig_profile in ("unified", "preserve")),
     )
 
-    if args.bootconfig_profile == "unified":
+    if args.bootconfig_profile == "none":
+        cmdline_tokens = list(UNIFIED_CMDLINE_TOKENS_NO_BOOTCONFIG)
+        if args.enforcing != "yes":
+            cmdline_tokens.append("androidboot.selinux=permissive")
+        for tok in args.cmdline_extra:
+            if tok == "bootconfig":
+                raise ValueError("--bootconfig-profile none forbids 'bootconfig' in --cmdline-extra")
+            if tok not in cmdline_tokens:
+                cmdline_tokens.append(tok)
+        cmdline = " ".join(cmdline_tokens)
+    elif args.bootconfig_profile == "unified":
         cmdline_tokens = list(UNIFIED_CMDLINE_TOKENS) + list(args.cmdline_extra)
         cmdline = " ".join(cmdline_tokens)
     elif args.bootconfig_profile == "preserve":
@@ -1301,14 +1318,24 @@ def main() -> None:
         expected_slotselect=expected_slotselect if args.vendor_dlkm_fstab else None,
     )
 
-    bc_text_verified, _bc_len = verify_bootconfig_footer(bc_footer)
-    if args.bootconfig_profile in ("unified", "preserve"):
-        if len(readback.ramdisk) % 4 != 0:
-            raise ValueError("GATE FAIL: ramdisk size is not 4-byte aligned for #BOOTCONFIG")
+    if args.bootconfig_profile == "none":
+        if _rb_footer:
+            raise ValueError(f"GATE FAIL: unexpected ramdisk trailer under --bootconfig-profile none ({len(_rb_footer)} B)")
+        if "bootconfig" in cmdline.split():
+            raise ValueError("GATE FAIL: cmdline must not contain 'bootconfig' under --bootconfig-profile none")
         if len(cmdline.encode("ascii")) > 511:
             raise ValueError(f"GATE FAIL: cmdline exceeds 511 bytes ({len(cmdline)} B)")
-        if "hb_ms" in bc_text_verified or "hb_ms" in cmdline:
-            raise ValueError("GATE FAIL: bootconfig/cmdline must not contain hb_ms")
+        if "hb_ms" in cmdline:
+            raise ValueError("GATE FAIL: cmdline must not contain hb_ms")
+    else:
+        bc_text_verified, _bc_len = verify_bootconfig_footer(bc_footer)
+        if args.bootconfig_profile in ("unified", "preserve"):
+            if len(readback.ramdisk) % 4 != 0:
+                raise ValueError("GATE FAIL: ramdisk size is not 4-byte aligned for #BOOTCONFIG")
+            if len(cmdline.encode("ascii")) > 511:
+                raise ValueError(f"GATE FAIL: cmdline exceeds 511 bytes ({len(cmdline)} B)")
+            if "hb_ms" in bc_text_verified or "hb_ms" in cmdline:
+                raise ValueError("GATE FAIL: bootconfig/cmdline must not contain hb_ms")
 
     boot_ko_elfs: dict[str, dict] = {}
     debug_offenders: list[str] = []
@@ -1480,6 +1507,11 @@ def main() -> None:
             "size_under_96mib": len(packed) <= BOOT_CAP_BYTES,
             "module_paths_unique": len({row["path"] for row in module_files}) == len(module_files),
             "bootconfig_present": bc_footer.endswith(b"#BOOTCONFIG\n") and "bootconfig" in cmdline.split(),
+            "bootconfig_absent_clean": (
+                (_rb_footer == b"" and "bootconfig" not in cmdline.split())
+                if args.bootconfig_profile == "none"
+                else None
+            ),
             "cmdline_under_512b": len(cmdline.encode("ascii")) <= 511,
             "zero_bad_cpio_modes": len(bad_modes) == 0,
             "ramdisk_non_module_diff_clean": True,

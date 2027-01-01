@@ -354,10 +354,17 @@ def _inspect_boot_image(
     if len(blob) > BOOT_CAP_BYTES:
         raise BundleError(f"boot_{expected_variant} exceeds 96 MiB cap: {len(blob)}")
     b = parse_boot_v2(blob)
-    if "bootconfig" not in b.cmdline.split():
-        raise BundleError(f"boot_{expected_variant} cmdline missing 'bootconfig' token")
     cpio_blob, footer = decompress_ramdisk(b.ramdisk)
-    _verify_bootconfig_footer(footer)
+    has_bc_token = "bootconfig" in b.cmdline.split()
+    has_bc_footer = len(footer) > 0
+    if has_bc_token != has_bc_footer:
+        raise BundleError(
+            f"boot_{expected_variant} inconsistent bootconfig state "
+            f"(cmdline_token={has_bc_token}, footer_bytes={len(footer)})"
+        )
+    if has_bc_token:
+        _verify_bootconfig_footer(footer)
+    bootconfig_required = has_bc_token
     entries = parse_cpio(cpio_blob)
     names = {n.decode("utf-8", errors="replace") for n, _, _ in entries}
 
@@ -416,7 +423,7 @@ def _inspect_boot_image(
         "sha256": sha256_file(path),
         "size": len(blob),
         "header_version": 2,
-        "bootconfig_required": True,
+        "bootconfig_required": bootconfig_required,
         "ramdisk_modules_dir": MODULE_SUBDIR if has_ramdisk_ko else "",
         "ksu_mode": ksu_mode,
         "vendor_dlkm_fstab": vendor_dlkm_fstab,
@@ -564,6 +571,12 @@ def verify_bundle(
         warnings.extend(bwarns)
         if checked["sha256"] != binfo.get("sha256") or checked["size"] != binfo.get("size"):
             raise BundleError(f"boot_{variant} size or SHA-256 mismatch vs manifest")
+        manifest_bc_req = bool(binfo.get("bootconfig_required", True))
+        if checked["bootconfig_required"] != manifest_bc_req:
+            raise BundleError(
+                f"boot_{variant} bootconfig_required mismatch: "
+                f"actual={checked['bootconfig_required']!r}, manifest={manifest_bc_req!r}"
+            )
         if checked["ramdisk_modules_dir"] != binfo.get("ramdisk_modules_dir"):
             raise BundleError(
                 f"boot_{variant} ramdisk_modules_dir mismatch: "

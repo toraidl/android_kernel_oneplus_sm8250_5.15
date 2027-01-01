@@ -4,6 +4,7 @@
  */
 
 #include <linux/sched.h>
+#include <linux/sched/clock.h>
 #include <linux/seq_file.h>
 #include <linux/sched/cpufreq.h>
 #include <linux/syscore_ops.h>
@@ -1657,11 +1658,19 @@ static inline bool should_update_cpufreq(u64 wallclock, struct frame_group *grp,
 
 static inline void cpufreq_update_util_wrap(struct rq *rq, unsigned int flags)
 {
+#ifdef CONFIG_CPU_FREQ
+	struct update_util_data *data;
 	unsigned long lock_flags;
 
 	raw_spin_lock_irqsave(&freq_protect_lock, lock_flags);
-	cpufreq_update_util(rq, flags);
+	rcu_read_lock();
+	data = rcu_dereference_sched(*per_cpu_ptr(&cpufreq_update_util_data,
+						  cpu_of(rq)));
+	if (data)
+		data->func(data, sched_clock(), flags);
+	rcu_read_unlock();
 	raw_spin_unlock_irqrestore(&freq_protect_lock, lock_flags);
+#endif
 }
 
 static inline void fbg_request_cpufreq_update(struct rq *rq, unsigned int flags)

@@ -467,6 +467,7 @@ void android_vh_alter_futex_plist_add_handler(void *unused, struct plist_node *n
 		goto re_init;
 
 	rq = task_rq_lock(first_normal_waiter, &rf);
+	update_rq_clock(rq);
 	se = &first_normal_waiter->se;
 	sleep_start = schedstat_val(se->statistics.sleep_start);
 

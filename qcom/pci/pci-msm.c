@@ -7016,8 +7016,12 @@ static irqreturn_t handle_wake_irq(int irq, void *data)
 		schedule_work(&dev->handle_wake_work);
 	} else {
 		PCIE_DBG2(dev, "Wake up RC%d\n", dev->rc_idx);
-		__pm_stay_awake(dev->ws);
-		__pm_relax(dev->ws);
+		/*
+		 * Hold a brief 1s wakeup window on endpoint WAKE# so Android
+		 * autosleep does not immediately re-suspend RC2 before
+		 * userspace processes incoming modem/QMI traffic.
+		 */
+		pm_wakeup_ws_event(dev->ws, 1000, false);
 
 		if (dev->drv_supported && !dev->suspending &&
 		    dev->link_status == MSM_PCIE_LINK_ENABLED) {

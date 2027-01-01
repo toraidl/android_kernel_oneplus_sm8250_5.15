@@ -68,6 +68,7 @@ struct tcmsg;
 
 int sm8250_rmnet_ctl_change_link(struct net_device *real_dev,
 				 const struct tcmsg *tcm);
+void sm8250_rmnet_ctl_data_activity(void);
 
 struct rmnet_vnd_stats {
 	u64 rx_pkts;

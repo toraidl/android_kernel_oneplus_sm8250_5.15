@@ -37,6 +37,8 @@ on property:vendor.post_boot.parsed.sm8250.mode=tuned
     write /dev/cpuset/audio-app/cpus 0-7
     write /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive 1
     write /dev/cpuctl/foreground/cpu.uclamp.latency_sensitive 1
+    write /dev/cpuctl/display/cpu.uclamp.latency_sensitive 1
+    write /dev/cpuctl/display/cpu.uclamp.min 10
     # Prioritize interactive/display/system_server cgroups over background bursts (aligned with PHB110 5.15)
     write /dev/cpuctl/top-app/cpu.shares 5120
     write /dev/cpuctl/foreground/cpu.shares 4096

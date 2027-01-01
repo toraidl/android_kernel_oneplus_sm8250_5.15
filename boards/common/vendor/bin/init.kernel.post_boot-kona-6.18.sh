@@ -114,12 +114,18 @@ apply_schedutil() {
       continue
     fi
     write_check "$pdir/scaling_governor" schedutil
-    # Mainline 6.18 schedutil exposes only rate_limit_us.
-    write_optional_check "$pdir/schedutil/rate_limit_us" 1000
+    # Mainline 6.18 schedutil exposes only rate_limit_us; 500 us keeps 120Hz ramp responsive.
+    write_optional_check "$pdir/schedutil/rate_limit_us" 500
   done
 }
 
 apply_optional_devfreq() {
+  # Shorten mainline Adreno GPU devfreq polling interval from 50 ms to 10 ms (~1.2 frames at 120Hz).
+  # Match both 3d00000.qcom,kgsl-3d0 (SM8250 DT node name) and 3d00000.gpu.
+  for gpu_poll in /sys/class/devfreq/3d00000.*/polling_interval; do
+    [ -e "$gpu_poll" ] || continue
+    write_optional_check "$gpu_poll" 10
+  done
   found=0
   for d in /sys/class/devfreq/*; do
     [ -d "$d" ] || continue

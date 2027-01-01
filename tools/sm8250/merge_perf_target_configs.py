@@ -125,7 +125,7 @@ def merge_perf_boost_configs(
 
     lines = [
         '<?xml version="1.0" encoding="utf-8"?>',
-        "<!-- Unified SM8250 multi-kernel (4.19 / 5.15) Perf HAL perfboostsconfig.xml -->",
+        "<!-- Unified SM8250 multi-kernel (4.19 / 5.15 / 6.18) Perf HAL perfboostsconfig.xml -->",
         "<BoostConfigs>",
         "    <PerfBoost>",
         f"        <!-- Kernel {base_kernel} (stock baseline) -->",

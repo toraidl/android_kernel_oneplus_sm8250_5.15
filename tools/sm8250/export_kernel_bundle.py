@@ -180,10 +180,11 @@ def scheduler_payload(vroot: Path) -> dict[str, bytes]:
         files[PERF_TARGET] = perf.encode()
         boost = merge_perf_boost_configs(
             regular(vroot, PERF_BOOST).read_text(encoding="utf-8"),
-            [regular(common, "etc/perf/5.15/perfboostsconfig.xml")],
+            [regular(common, f"etc/perf/{series}/perfboostsconfig.xml")
+             for series in ("5.15", "6.18")],
         )
         boost_kernels = {entry.get("Kernel") for entry in ET.fromstring(boost).findall("PerfBoost/Config")}
-        if not {"4.19", "5.15"} <= boost_kernels:
+        if not {"4.19", "5.15", "6.18"} <= boost_kernels:
             raise BundleError("missing kernel-specific Perf HAL boost configs")
         files[PERF_BOOST] = boost.encode()
         return files

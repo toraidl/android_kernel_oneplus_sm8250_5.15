@@ -10,6 +10,7 @@ PERF_DIR = REPO_ROOT / "boards" / "common" / "vendor" / "etc" / "perf"
 CONFIG_515 = PERF_DIR / "5.15" / "targetresourceconfigs.xml"
 BOOST_515 = PERF_DIR / "5.15" / "perfboostsconfig.xml"
 CONFIG_618 = PERF_DIR / "6.18" / "targetresourceconfigs.xml"
+BOOST_618 = PERF_DIR / "6.18" / "perfboostsconfig.xml"
 MAX_NODE_LEN = 150  # strlcpy(entry->node, node, 150) in TargetResourcesCB
 
 
@@ -204,12 +205,37 @@ class TestPerfConfigs(unittest.TestCase):
             '  <Config Id="0x00001081" Type="1" Enable="true" Timeout="1000" Target="kona" Resources="0x43000000, 0x19" />\n'
             "</PerfBoost></BoostConfigs>\n"
         )
-        merged1 = merge_perf_boost_configs(stock_419, [BOOST_515])
-        merged2 = merge_perf_boost_configs(merged1, [BOOST_515])
+        merged1 = merge_perf_boost_configs(stock_419, [BOOST_515, BOOST_618])
+        merged2 = merge_perf_boost_configs(merged1, [BOOST_515, BOOST_618])
         self.assertEqual(merged1, merged2)
         m_elems = list(ET.fromstring(merged1).find("PerfBoost"))
-        self.assertEqual({e.attrib.get("Kernel") for e in m_elems}, {"4.19", "5.15"})
+        self.assertEqual({e.attrib.get("Kernel") for e in m_elems}, {"4.19", "5.15", "6.18"})
         self.assertEqual(len([e for e in m_elems if e.attrib.get("Kernel") == "4.19"]), 1)
+
+    def test_618_boost_configs_use_mainline_opcodes_only(self) -> None:
+        self.assertTrue(BOOST_618.is_file(), f"missing {BOOST_618}")
+        root = ET.parse(BOOST_618).getroot()
+        self.assertEqual(root.tag, "BoostConfigs")
+        elems = list(root.find("PerfBoost"))
+        self.assertGreaterEqual(len(elems), 15)
+
+        allowed_618_opcodes = {"0x40400000", "0x40CAC000", "0x40CE8000", "0x40CEC000"}
+        seen: set[str] = set()
+        for elem in elems:
+            self.assertEqual(elem.attrib.get("Kernel"), "6.18")
+            res = elem.attrib.get("Resources", "")
+            tokens = [t.strip() for t in res.split(",") if t.strip()]
+            self.assertEqual(len(tokens) % 2, 0, f"unpaired Resources in {elem.attrib}")
+            for tok in tokens[::2]:
+                self.assertIn(tok, allowed_618_opcodes, f"unsupported 6.18 opcode {tok} in {elem.attrib}")
+                if tok == "0x40400000":
+                    timeout = int(elem.attrib.get("Timeout", "0"))
+                    self.assertGreater(
+                        timeout, 0,
+                        f"cpu_dma_latency (0x40400000) requires bounded Timeout > 0 in {elem.attrib}",
+                    )
+                seen.add(tok)
+        self.assertTrue({"0x40400000", "0x40CAC000", "0x40CE8000"} <= seen)
 
 
 if __name__ == "__main__":

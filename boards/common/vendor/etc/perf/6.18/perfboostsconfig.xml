@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<!--
+ * SM8250 (kona) 6.18 Mainline Perf HAL Boost Overrides
+ *
+ * Consumed by vendor.qti.hardware.perf@2.2-service (libqti-perfd.so).
+ * PerfDataStore::BoostConfigsCB() filters <Config> entries by prefix match on
+ * the Kernel attribute against /proc/sys/kernel/osrelease ("%d.%d").
+ *
+ * Uses strictly mainline-supported opcodes verified in
+ * 6.18/targetresourceconfigs.xml (zero WALT, zero bus_dcvs, zero KGSL, zero
+ * msm_performance, zero SELinux-denied sysfs nodes):
+ *   0x40400000 -> /dev/cpu_dma_latency                   (1 = avoid deep idle; bounded timeouts only)
+ *   0x40CAC000 -> /dev/cpuctl/top-app/cpu.uclamp.min     (0-100)
+ *   0x40CE8000 -> /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive (0/1)
+-->
+
+<BoostConfigs>
+    <PerfBoost>
+
+        <!-- App launch boost (Type 1) -->
+        <Config
+            Id="0x00001081" Type="1" Enable="true" Timeout="1000" Target="kona" Kernel="6.18"
+            Resources="0x40400000, 0x1, 0x40CAC000, 55, 0x40CE8000, 1" />
+
+        <!-- Launch boost v2 (Type 3) -->
+        <Config
+            Id="0x00001081" Type="3" Enable="true" Timeout="15000" Target="kona" Kernel="6.18"
+            Resources="0x40CAC000, 35, 0x40CE8000, 1" />
+
+        <!-- Heavy/game launch boost (Type 6) -->
+        <Config
+            Id="0x00001081" Type="6" Enable="true" Timeout="2000" Target="kona" Kernel="6.18"
+            Resources="0x40400000, 0x1, 0x40CAC000, 50, 0x40CE8000, 1" />
+
+        <!-- Animation boost -->
+        <Config
+            Id="0x00001083" Enable="true" Timeout="400" Target="kona" Kernel="6.18"
+            Resources="0x40400000, 0x1, 0x40CAC000, 50, 0x40CE8000, 1" />
+
+        <!-- Vertical Scroll boost (Type 1; omit cpu_dma_latency on unbounded hint) -->
+        <Config
+            Id="0x00001080" Type="1" Enable="true" Target="kona" Fps="60" Kernel="6.18"
+            Resources="0x40CAC000, 30, 0x40CE8000, 1" />
+        <Config
+            Id="0x00001080" Type="1" Enable="true" Target="kona" Fps="90" Kernel="6.18"
+            Resources="0x40CAC000, 30, 0x40CE8000, 1" />
+        <Config
+            Id="0x00001080" Type="1" Enable="true" Target="kona" Fps="120" Kernel="6.18"
+            Resources="0x40CAC000, 40, 0x40CE8000, 1" />
+        <Config
+            Id="0x00001080" Type="1" Enable="true" Target="kona" Fps="144" Kernel="6.18"
+            Resources="0x40CAC000, 40, 0x40CE8000, 1" />
+
+        <!-- Prefling Scroll boost (Type 4, bounded 80 ms) -->
+        <Config
+            Id="0x00001080" Type="4" Enable="true" Timeout="80" Target="kona" Fps="60" Kernel="6.18"
+            Resources="0x40400000, 0x1, 0x40CAC000, 30, 0x40CE8000, 1" />
+        <Config
+            Id="0x00001080" Type="4" Enable="true" Timeout="80" Target="kona" Fps="90" Kernel="6.18"
+            Resources="0x40400000, 0x1, 0x40CAC000, 30, 0x40CE8000, 1" />
+        <Config
+            Id="0x00001080" Type="4" Enable="true" Timeout="80" Target="kona" Fps="120" Kernel="6.18"
+            Resources="0x40400000, 0x1, 0x40CAC000, 40, 0x40CE8000, 1" />
+        <Config
+            Id="0x00001080" Type="4" Enable="true" Timeout="80" Target="kona" Fps="144" Kernel="6.18"
+            Resources="0x40400000, 0x1, 0x40CAC000, 40, 0x40CE8000, 1" />
+
+        <!-- Drag boost (Type 1; omit cpu_dma_latency on unbounded hint) -->
+        <Config
+            Id="0x00001087" Type="1" Enable="true" Timeout="0" Target="kona" Fps="60" Kernel="6.18"
+            Resources="0x40CAC000, 30, 0x40CE8000, 1" />
+        <Config
+            Id="0x00001087" Type="1" Enable="true" Timeout="0" Target="kona" Fps="90" Kernel="6.18"
+            Resources="0x40CAC000, 30, 0x40CE8000, 1" />
+        <Config
+            Id="0x00001087" Type="1" Enable="true" Timeout="0" Target="kona" Fps="120" Kernel="6.18"
+            Resources="0x40CAC000, 40, 0x40CE8000, 1" />
+        <Config
+            Id="0x00001087" Type="1" Enable="true" Timeout="0" Target="kona" Fps="144" Kernel="6.18"
+            Resources="0x40CAC000, 40, 0x40CE8000, 1" />
+
+        <!-- Rotation latency boost -->
+        <Config
+            Id="0x00001089" Enable="true" Timeout="1500" Target="kona" Kernel="6.18"
+            Resources="0x40400000, 0x1, 0x40CAC000, 50, 0x40CE8000, 1" />
+
+        <!-- Rotation animation boost -->
+        <Config
+            Id="0x00001090" Enable="true" Timeout="1000" Target="kona" Kernel="6.18"
+            Resources="0x40CAC000, 40, 0x40CE8000, 1" />
+
+        <!-- Performance mode (unbounded: never lock cpu_dma_latency) -->
+        <Config
+            Id="0x00001091" Enable="true" Target="kona" Kernel="6.18"
+            Resources="0x40CAC000, 50, 0x40CE8000, 1" />
+
+        <!-- Dolphin FrameBoost Handshake -->
+        <Config Id="0x0000109E" Enable="true" Timeout="0" Target="kona" Kernel="6.18" Resources="" />
+
+    </PerfBoost>
+</BoostConfigs>

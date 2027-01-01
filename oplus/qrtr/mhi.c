@@ -42,6 +42,7 @@
 #define SDX55M_PCI_DEV_ID		0x0306
 #define QMI_WDA_SERVICE_ID		0x1a
 #define QMI_WDA_SET_DATA_FORMAT_REQ	0x0020
+#define QMI_CTL_FLAG_RESPONSE		0x02
 #define WDA_TLV_COALESCING_INFO		0x1d
 #define QRTR_MHI_MAX_WDA_EPS		4
 
@@ -69,6 +70,10 @@ MODULE_PARM_DESC(flow_log_max, "Log the first packet of up to N distinct IPCR da
 static unsigned int data_log_max;
 module_param(data_log_max, uint, 0644);
 MODULE_PARM_DESC(data_log_max, "Log the QMI header of the first N IPCR data packets per direction and link (0=off)");
+
+static bool wakeup_log = true;
+module_param(wakeup_log, bool, 0644);
+MODULE_PARM_DESC(wakeup_log, "Log first IPCR RX packet after system suspend via qrtr_print_wakeup_reason (default true)");
 
 static unsigned long tx_pkts;
 module_param(tx_pkts, ulong, 0444);
@@ -106,6 +111,9 @@ struct qrtr_mhi_dev {
 	unsigned long hello_held_at;
 	struct delayed_work hello_work;
 	struct qrtr_mhi_wda_ep wda_eps[QRTR_MHI_MAX_WDA_EPS];
+	atomic_t wakeup_pending;
+	unsigned long resume_jiffies;
+	bool in_suspend;
 	bool is_sdx55m;
 	bool rx_hello_seen;
 	bool dead;
@@ -492,7 +500,58 @@ static void qcom_mhi_qrtr_dl_callback(struct mhi_device *mhi_dev,
 				mhi_res->bytes_xferd);
 	if (rc == -EINVAL)
 		dev_err(qdev->dev, "invalid ipcrouter packet\n");
+
+	if (!rc && READ_ONCE(wakeup_log) && atomic_read(&qdev->wakeup_pending) &&
+	    mhi_res->bytes_xferd >= 16) {
+		if (READ_ONCE(qdev->in_suspend) ||
+		    time_before_eq(jiffies,
+				   READ_ONCE(qdev->resume_jiffies) +
+				   msecs_to_jiffies(500))) {
+			struct qrtr_mhi_pkt_info pi;
+
+			/*
+			 * Log only modem-initiated DATA packets (e.g. QMI IND/REQ),
+			 * skipping QRTR control traffic (RESUME_TX) and QMI RESP
+			 * replies to AP-originated requests.
+			 */
+			if (qrtr_mhi_parse(mhi_res->buf_addr,
+					   mhi_res->bytes_xferd, &pi) &&
+			    pi.type == QRTR_TYPE_DATA &&
+			    !(pi.payload_len >= 1 &&
+			      pi.payload[0] == QMI_CTL_FLAG_RESPONSE)) {
+				if (atomic_xchg(&qdev->wakeup_pending, 0))
+					qrtr_print_wakeup_reason(mhi_res->buf_addr);
+			}
+		} else {
+			atomic_set(&qdev->wakeup_pending, 0);
+		}
+	}
 }
+
+static int __maybe_unused qcom_mhi_qrtr_suspend(struct device *dev)
+{
+	struct qrtr_mhi_dev *qdev = dev_get_drvdata(dev);
+
+	if (qdev) {
+		WRITE_ONCE(qdev->in_suspend, true);
+		atomic_set(&qdev->wakeup_pending, 1);
+	}
+	return 0;
+}
+
+static int __maybe_unused qcom_mhi_qrtr_resume(struct device *dev)
+{
+	struct qrtr_mhi_dev *qdev = dev_get_drvdata(dev);
+
+	if (qdev) {
+		WRITE_ONCE(qdev->resume_jiffies, jiffies);
+		WRITE_ONCE(qdev->in_suspend, false);
+	}
+	return 0;
+}
+
+static SIMPLE_DEV_PM_OPS(qcom_mhi_qrtr_pm_ops,
+			 qcom_mhi_qrtr_suspend, qcom_mhi_qrtr_resume);
 
 /* From QRTR to MHI */
 static void qcom_mhi_qrtr_ul_callback(struct mhi_device *mhi_dev,
@@ -784,6 +843,7 @@ static struct mhi_driver qcom_mhi_qrtr_driver = {
 	.id_table = qcom_mhi_qrtr_id_table,
 	.driver = {
 		.name = "qcom_mhi_qrtr",
+		.pm = &qcom_mhi_qrtr_pm_ops,
 	},
 };
 

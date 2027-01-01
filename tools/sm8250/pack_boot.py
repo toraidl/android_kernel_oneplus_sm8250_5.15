@@ -126,7 +126,6 @@ def build_unified_bootconfig_text(enforcing: str) -> str:
         'kernel.firmware_class.path = "/vendor/firmware,/vendor/firmware_mnt/image,/odm/firmware"',
         'kernel.log_buf_len = "4M"',
         'kernel.audit = "0"',
-        'kernel.lpm_levels.sleep_disabled = "1"',
         'kernel.service_locator.enable = "1"',
         'kernel.swiotlb = "2048"',
         'kernel.loop.max_part = "7"',

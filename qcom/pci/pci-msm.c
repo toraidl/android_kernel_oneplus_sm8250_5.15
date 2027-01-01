@@ -1262,6 +1262,11 @@ module_param(drv_keep_clks, uint, 0644);
 MODULE_PARM_DESC(drv_keep_clks,
 		 "Bitmask of unsuppressible RC clocks to keep enabled during DRV (0x1=cfg_ahb,0x2=mstr_axi,0x4=slv_axi,0x8=slv_q2a,0x10=aux,0x20=ref_clk_src,0x40=legacy RC0 PIPE)");
 
+static unsigned int wake_irq_ms = 250;
+module_param(wake_irq_ms, uint, 0644);
+MODULE_PARM_DESC(wake_irq_ms,
+		 "Wakeup hold window in ms on endpoint WAKE# interrupt (0=stay/relax pulse, default 250, max 2000)");
+
 static unsigned int msm_pcie_drv_clk_bit(const struct msm_pcie_clk_info_t *info)
 {
 	if (!info || !info->name)
@@ -7017,11 +7022,23 @@ static irqreturn_t handle_wake_irq(int irq, void *data)
 	} else {
 		PCIE_DBG2(dev, "Wake up RC%d\n", dev->rc_idx);
 		/*
-		 * Hold a brief 1s wakeup window on endpoint WAKE# so Android
-		 * autosleep does not immediately re-suspend RC2 before
-		 * userspace processes incoming modem/QMI traffic.
+		 * Hold a brief bounded wakeup window on endpoint WAKE# so
+		 * Android autosleep does not immediately re-suspend RC2 before
+		 * MHI resume and first-packet delivery complete (~100-180ms),
+		 * without holding a full 1s idle window on short modem events.
 		 */
-		pm_wakeup_ws_event(dev->ws, 1000, false);
+		{
+			unsigned int hold_ms = min_t(unsigned int,
+						     READ_ONCE(wake_irq_ms),
+						     2000);
+
+			if (hold_ms) {
+				pm_wakeup_ws_event(dev->ws, hold_ms, false);
+			} else {
+				__pm_stay_awake(dev->ws);
+				__pm_relax(dev->ws);
+			}
+		}
 
 		if (dev->drv_supported && !dev->suspending &&
 		    dev->link_status == MSM_PCIE_LINK_ENABLED) {

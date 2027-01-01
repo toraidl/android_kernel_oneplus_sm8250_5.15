@@ -655,6 +655,23 @@ int thermal_zone_bind_cooling_device(struct thermal_zone_device *tz,
 	lower = lower == THERMAL_NO_LIMIT ? 0 : lower;
 	upper = upper == THERMAL_NO_LIMIT ? max_state : upper;
 
+	/*
+	 * Qualcomm 4.19 DT cooling-maps encode limits relative to max_state as
+	 * (THERMAL_NO_LIMIT - offset), e.g. 0xfffffffe => max_state - 1.
+	 */
+	if (lower < THERMAL_NO_LIMIT && (THERMAL_NO_LIMIT - lower) <= 64) {
+		unsigned long off = THERMAL_NO_LIMIT - lower;
+
+		lower = max_state > off ? max_state - off : 0;
+	}
+	if (upper < THERMAL_NO_LIMIT && (THERMAL_NO_LIMIT - upper) <= 64) {
+		unsigned long off = THERMAL_NO_LIMIT - upper;
+
+		upper = max_state > off ? max_state - off : 0;
+	}
+	if (lower > upper)
+		lower = upper;
+
 	if (lower > upper || upper > max_state)
 		return -EINVAL;
 

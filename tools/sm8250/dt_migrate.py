@@ -1726,6 +1726,7 @@ def inject_psci_cpuidle(
         cnode.props["cpu-idle-states"] = f"<0x{idle_ph:x}>"
         cnode.props["power-domains"] = f"<0x{ph_cpu_pds[idx]:x}>"
         cnode.props["power-domain-names"] = '"psci"'
+        cnode.props.setdefault("#cooling-cells", "<0x02>")
         pd = DTNode(f"cpu-pd{idx}")
         pd.props["#power-domain-cells"] = "<0x00>"
         pd.props["power-domains"] = f"<0x{ph_cluster_pd:x}>"

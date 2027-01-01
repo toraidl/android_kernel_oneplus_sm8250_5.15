@@ -8,6 +8,7 @@
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
+#include <linux/cpufreq.h>
 #include <linux/err.h>
 #include <linux/export.h>
 #include <linux/of_device.h>
@@ -225,6 +226,37 @@ static void of_thermal_critical_notify(struct thermal_zone_device *tz)
 	data->ops->critical(data->sensor_data);
 }
 
+static bool of_thermal_cdev_matches(struct thermal_cooling_device *cdev,
+				    struct device_node *np)
+{
+	int cdev_cpu, np_cpu;
+	struct cpufreq_policy *policy;
+	u32 cdev_dom[3], np_dom[3];
+
+	if (np == cdev->np)
+		return true;
+
+	if (!np || !cdev->np || strncmp(cdev->type, "cpufreq-", 8))
+		return false;
+
+	cdev_cpu = of_cpu_node_to_id(cdev->np);
+	np_cpu = of_cpu_node_to_id(np);
+	if (cdev_cpu < 0 || np_cpu < 0)
+		return false;
+
+	policy = cpufreq_cpu_get_raw(cdev_cpu);
+	if (policy)
+		return cpumask_test_cpu(np_cpu, policy->related_cpus);
+
+	if (!of_property_read_u32_array(cdev->np, "qcom,freq-domain",
+					cdev_dom, ARRAY_SIZE(cdev_dom)) &&
+	    !of_property_read_u32_array(np, "qcom,freq-domain",
+					np_dom, ARRAY_SIZE(np_dom)))
+		return !memcmp(cdev_dom, np_dom, sizeof(cdev_dom));
+
+	return false;
+}
+
 static int of_thermal_bind(struct thermal_zone_device *thermal,
 			   struct thermal_cooling_device *cdev)
 {
@@ -243,7 +275,7 @@ static int of_thermal_bind(struct thermal_zone_device *thermal,
 		for (j = 0; j < tbp->count; j++) {
 			tcbp = tbp->tcbp + j;
 
-			if (tcbp->cooling_device == cdev->np) {
+			if (of_thermal_cdev_matches(cdev, tcbp->cooling_device)) {
 				int ret;
 
 				ret = thermal_zone_bind_cooling_device(thermal,
@@ -278,7 +310,7 @@ static int of_thermal_unbind(struct thermal_zone_device *thermal,
 		for (j = 0; j < tbp->count; j++) {
 			tcbp = tbp->tcbp + j;
 
-			if (tcbp->cooling_device == cdev->np) {
+			if (of_thermal_cdev_matches(cdev, tcbp->cooling_device)) {
 				int ret;
 
 				ret = thermal_zone_unbind_cooling_device(thermal,
